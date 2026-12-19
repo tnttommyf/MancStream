@@ -245,38 +245,3 @@ struct AddSourceView: View {
     }
 }
 
-struct PlayerScreen: View {
-    let channel: Channel
-    @Environment(\.dismiss) private var dismiss
-    @State private var player: AVPlayer
-    @State private var failed=false
-    @State private var ready=false
-    init(channel:Channel) { self.channel=channel; _player=State(initialValue:AVPlayer(url:channel.url)) }
-    var body: some View {
-        VStack(spacing:16) {
-            HStack {
-                Button { player.pause(); dismiss() } label: { Image(systemName:"xmark.circle.fill").font(.title2) }.accessibilityLabel("Schließen")
-                Spacer()
-                VStack { Text(channel.name).font(.headline).lineLimit(1); Text(channel.group).font(.caption).foregroundStyle(.secondary) }
-                Spacer()
-                ShareLink(item:channel.name) { Image(systemName:"square.and.arrow.up").font(.title3) }.accessibilityLabel("Sendernamen teilen")
-            }.padding()
-            VideoPlayer(player:player).aspectRatio(16/9,contentMode:.fit)
-            if failed {
-                Text("Dieser Stream kann nicht abgespielt werden. Prüfe Verbindung, Anbieter-Zugang und Videoformat.").multilineTextAlignment(.center).foregroundStyle(.secondary).padding()
-                Button("Erneut versuchen") { failed=false; ready=false; player.replaceCurrentItem(with:AVPlayerItem(url:channel.url)); player.play() }.buttonStyle(.borderedProminent)
-            } else if !ready { ProgressView("Stream wird geladen …").padding() }
-            Spacer()
-        }.background(Color.black.ignoresSafeArea()).onAppear { player.play() }.onDisappear { player.pause() }
-            .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemFailedToPlayToEndTime)) { note in
-                if let item=note.object as? AVPlayerItem, item === player.currentItem { failed=true }
-            }
-            .task {
-                while !Task.isCancelled {
-                    if player.currentItem?.status == .failed { failed=true }
-                    if player.currentItem?.status == .readyToPlay { ready=true }
-                    try? await Task.sleep(nanoseconds:500_000_000)
-                }
-            }
-    }
-}

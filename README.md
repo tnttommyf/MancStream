@@ -7,6 +7,7 @@ Native iOS IPTV player for lawful personal streams. No channels, providers, subs
 - Multiple saved sources, local Keychain credential storage, search, group filters, live/film/series classification, favorites.
 - Native AVPlayer playback of formats supported by iOS (primarily HLS and compatible MP4); DRM integrations, arbitrary provider logins, and transcoding are not included.
 - HTTPS by default; optional unencrypted HTTP for explicitly trusted legacy sources. Never use HTTPS credentials over HTTP.
+- Native iOS Picture in Picture and background audio mode. Sleep timer with 15, 30, 45, 60, 90 or 120 minutes, countdown, cancellation and stream disconnect.
 - No backend or account telemetry.
 
 ## Build

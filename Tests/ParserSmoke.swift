@@ -17,6 +17,11 @@ import Foundation
         precondition(values.first(where: {$0.name == "username"})?.value == "a&b")
         let hls = try Playlist.parse("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4,\nsegment.ts",base:URL(string:"https://example.com/live.m3u8")!)
         precondition(hls.count == 1 && hls[0].url.path == "/live.m3u8")
-        print("Parser smoke tests passed")
+        let now = Date(timeIntervalSince1970:0)
+        let deadline = now.addingTimeInterval(90*60)
+        precondition(SleepCountdown.label(until:deadline,now:now) == "1:30:00")
+        precondition(SleepCountdown.remaining(until:deadline,now:deadline.addingTimeInterval(1)) == 0)
+        precondition(SleepCountdown.label(until:deadline,now:deadline.addingTimeInterval(-15)) == "00:15")
+        print("Parser and sleep timer smoke tests passed")
     }
 }
