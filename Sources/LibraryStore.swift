@@ -1,0 +1,132 @@
+import Foundation
+import SwiftUI
+import Security
+import UniformTypeIdentifiers
+
+struct Source: Identifiable, Codable, Equatable {
+    enum Kind: String, Codable, Hashable { case link, provider, file, direct }
+    var id = UUID()
+    var name: String
+    var kind: Kind
+    var address: String
+    var username = ""
+    var password = ""
+    var allowHTTP = false
+}
+enum Vault {
+    static let service = "com.mancstream.iptv.sources"
+    static func load() -> [Source] {
+        let query: [String: Any] = [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service,
+                                    kSecAttrAccount as String:"sources", kSecReturnData as String:true, kSecMatchLimit as String:kSecMatchLimitOne]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return [] }
+        return (try? JSONDecoder().decode([Source].self, from:data)) ?? []
+    }
+    static func save(_ sources: [Source]) throws {
+        let data = try JSONEncoder().encode(sources)
+        let query: [String: Any] = [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service, kSecAttrAccount as String:"sources"]
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String:data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query; add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            guard SecItemAdd(add as CFDictionary,nil) == errSecSuccess else { throw StreamError.storage }
+        } else if status != errSecSuccess { throw StreamError.storage }
+    }
+}
+@MainActor final class LibraryStore: ObservableObject {
+    @Published private(set) var sources = Vault.load()
+    @Published var channels: [Channel] = []
+    @Published var selected: Source?
+    @Published var loading = false
+    @Published var error: String?
+    @Published var favorites = Set(UserDefaults.standard.stringArray(forKey:"favorites") ?? [])
+    private var task: Task<Void,Never>?
+    private var generation = UUID()
+    func toggle(_ channel: Channel) {
+        if favorites.contains(channel.id) { favorites.remove(channel.id) } else { favorites.insert(channel.id) }
+        UserDefaults.standard.set(Array(favorites), forKey:"favorites")
+    }
+    func add(_ source: Source) {
+        do { let next = sources + [source]; try Vault.save(next); sources = next; open(source) }
+        catch { self.error = "Quelle konnte nicht sicher gespeichert werden." }
+    }
+    func delete(_ source: Source) {
+        do {
+            let next = sources.filter { $0.id != source.id }
+            try Vault.save(next); sources = next
+            if source.kind == .file { try? FileManager.default.removeItem(at: localURL(source)) }
+            if selected?.id == source.id {
+                task?.cancel(); generation = UUID(); selected = nil; channels = []; loading = false
+                if let first = sources.first { open(first) }
+            }
+        } catch { self.error = "Quelle konnte nicht entfernt werden." }
+    }
+    func localURL(_ source: Source) -> URL {
+        FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("mancstream-\(source.id.uuidString).m3u")
+    }
+    func importFile(_ file: URL) {
+        let access = file.startAccessingSecurityScopedResource()
+        defer { if access { file.stopAccessingSecurityScopedResource() } }
+        do {
+            let info = try file.resourceValues(forKeys:[.fileSizeKey])
+            guard (info.fileSize ?? 0) <= 50_000_000 else { throw StreamError.tooLarge }
+            let data = try Data(contentsOf:file)
+            guard data.count <= 50_000_000 else { throw StreamError.tooLarge }
+            let source = Source(name:file.deletingPathExtension().lastPathComponent,kind:.file,address:"",allowHTTP:true)
+            let dest = localURL(source)
+            try FileManager.default.createDirectory(at:dest.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try data.write(to:dest,options:[.atomic,.completeFileProtection])
+            add(source)
+        } catch { self.error = "Die M3U-Datei konnte nicht importiert werden." }
+    }
+    func open(_ source: Source) {
+        task?.cancel(); let request = UUID(); generation = request
+        selected = source; channels = []; error = nil; loading = true
+        task = Task {
+            do {
+                let items = try await Self.fetch(source, file:localURL(source))
+                guard !Task.isCancelled, generation == request else { return }
+                channels = items; loading = false
+            } catch {
+                guard !Task.isCancelled, generation == request else { return }
+                self.error = (error as? StreamError)?.errorDescription ?? "Die Quelle konnte nicht geladen werden. Prüfe Verbindung und Zugang."
+                loading = false
+            }
+        }
+    }
+    nonisolated static func fetch(_ source: Source, file: URL) async throws -> [Channel] {
+        var base: URL?
+        var data: Data
+        if source.kind == .file {
+            data = try Data(contentsOf:file)
+        } else {
+            let url: URL
+            if source.kind == .provider {
+                url = try Playlist.providerURL(server:source.address,username:source.username,password:source.password)
+            } else {
+                guard let u = Playlist.webURL(source.address) else { throw StreamError.invalidURL }; url = u
+            }
+            guard source.allowHTTP || url.scheme == "https" else { throw StreamError.invalidURL }
+            if source.kind == .direct { return [Channel(name:source.name,group:"Live",url:url,logo:nil)] }
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 30; config.timeoutIntervalForResource = 90
+            config.urlCache = nil
+            let session = URLSession(configuration:config)
+            defer { session.finishTasksAndInvalidate() }
+            let (bytes,response) = try await session.bytes(from:url)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  source.allowHTTP || response.url?.scheme == "https" else { throw StreamError.unavailable }
+            base = response.url ?? url
+            guard response.expectedContentLength < 50_000_001 else { throw StreamError.tooLarge }
+            data = Data()
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > 50_000_000 { throw StreamError.tooLarge }
+            }
+        }
+        guard let text = String(data:data,encoding:.utf8) ?? String(data:data,encoding:.isoLatin1) else { throw StreamError.invalidPlaylist }
+        let items = try Playlist.parse(text,base:base).filter { source.allowHTTP || $0.url.scheme == "https" }
+        guard !items.isEmpty else { throw StreamError.invalidPlaylist }
+        return items
+    }
+}

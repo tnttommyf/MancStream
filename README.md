@@ -1,1 +1,13 @@
 # MancStream
+
+Native iOS IPTV player for lawful personal streams. No channels, providers, subscriptions or access credentials included.
+
+## Features
+- M3U/M3U8 link, local playlist file, direct stream, compatible Xtream-style provider credentials.
+- Multiple saved sources, local Keychain credential storage, search, group filters, live/film/series classification, favorites.
+- Native AVPlayer playback of formats supported by iOS (primarily HLS and compatible MP4); DRM integrations, arbitrary provider logins, and transcoding are not included.
+- HTTPS by default; optional unencrypted HTTP for explicitly trusted legacy sources. Never use HTTPS credentials over HTTP.
+- No backend or account telemetry.
+
+## Build
+GitHub Actions uses XcodeGen, validates the parser, compiles for iPhone, and packages an unsigned IPA artifact. The IPA requires signing before installation. It is not an App Store distribution.
