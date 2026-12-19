@@ -42,21 +42,44 @@ enum Vault {
     @Published var favorites = Set(UserDefaults.standard.stringArray(forKey:"favorites") ?? [])
     private var task: Task<Void,Never>?
     private var generation = UUID()
+    private var cache: [UUID:[Channel]] = [:]
+    private var cacheOrder: [UUID] = []
+    private let selectionKey = "mancstream.activeSource"
+    func restoreSelection() {
+        let saved = UserDefaults.standard.string(forKey:selectionKey)
+        if let source = sources.first(where: { $0.id.uuidString == saved }) ?? sources.first { open(source) }
+    }
+    private func cacheChannels(_ items: [Channel], for id: UUID) {
+        cache[id] = items
+        cacheOrder.removeAll { $0 == id }
+        cacheOrder.append(id)
+        while cacheOrder.count > 3 { cache.removeValue(forKey:cacheOrder.removeFirst()) }
+    }
     func toggle(_ channel: Channel) {
         if favorites.contains(channel.id) { favorites.remove(channel.id) } else { favorites.insert(channel.id) }
         UserDefaults.standard.set(Array(favorites), forKey:"favorites")
     }
     func add(_ source: Source) {
-        do { let next = sources + [source]; try Vault.save(next); sources = next; open(source) }
+        var entry = source
+        let baseName = entry.name
+        var number = 2
+        while sources.contains(where: { $0.name.localizedCaseInsensitiveCompare(entry.name) == .orderedSame }) {
+            entry.name = "\(baseName) (\(number))"
+            number += 1
+        }
+        do { let next = sources + [entry]; try Vault.save(next); sources = next; open(entry) }
         catch { self.error = "Quelle konnte nicht sicher gespeichert werden." }
     }
     func delete(_ source: Source) {
         do {
             let next = sources.filter { $0.id != source.id }
             try Vault.save(next); sources = next
+            cache.removeValue(forKey:source.id)
+            cacheOrder.removeAll { $0 == source.id }
             if source.kind == .file { try? FileManager.default.removeItem(at: localURL(source)) }
             if selected?.id == source.id {
                 task?.cancel(); generation = UUID(); selected = nil; channels = []; loading = false
+                UserDefaults.standard.removeObject(forKey:selectionKey)
                 if let first = sources.first { open(first) }
             }
         } catch { self.error = "Quelle konnte nicht entfernt werden." }
@@ -79,13 +102,20 @@ enum Vault {
             add(source)
         } catch { self.error = "Die M3U-Datei konnte nicht importiert werden." }
     }
-    func open(_ source: Source) {
+    func open(_ source: Source, forceRefresh: Bool = false) {
         task?.cancel(); let request = UUID(); generation = request
         selected = source; channels = []; error = nil; loading = true
+        UserDefaults.standard.set(source.id.uuidString,forKey:selectionKey)
+        if !forceRefresh, let saved = cache[source.id] {
+            cacheChannels(saved,for:source.id)
+            channels = saved; loading = false
+            return
+        }
         task = Task {
             do {
                 let items = try await Self.fetch(source, file:localURL(source))
                 guard !Task.isCancelled, generation == request else { return }
+                cacheChannels(items,for:source.id)
                 channels = items; loading = false
             } catch {
                 guard !Task.isCancelled, generation == request else { return }

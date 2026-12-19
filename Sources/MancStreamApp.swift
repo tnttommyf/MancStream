@@ -36,10 +36,10 @@ struct MainView: View {
         TabView(selection:$tab) {
             NavigationStack { browse }.tabItem { Label("Entdecken",systemImage:"tv") }.tag(0)
             NavigationStack { favoritesView }.tabItem { Label("Favoriten",systemImage:"heart") }.tag(1)
-            NavigationStack { sourcesView }.tabItem { Label("Quellen",systemImage:"square.stack") }.tag(2)
+            NavigationStack { sourcesView }.tabItem { Label("Playlists",systemImage:"square.stack") }.tag(2)
         }
         .onChange(of:tab) { _,_ in search = "" }
-        .onChange(of:store.selected?.id) { _,_ in group = "Alle"; search = "" }
+        .onChange(of:store.selected?.id) { _,_ in category = .live; group = "Alle"; search = "" }
         .sheet(isPresented:$adding) {
             AddSourceView { source in store.add(source); tab = 0; category = .live }
         }
@@ -48,7 +48,7 @@ struct MainView: View {
         }
         .fullScreenCover(item:$playing) { channel in PlayerScreen(channel:channel) }
         .task {
-            if !started { started = true; if let first = store.sources.first { store.open(first) } }
+            if !started { started = true; store.restoreSelection() }
         }
         .alert("Hinweis",isPresented:Binding(get:{store.error != nil},set:{if !$0 { store.error=nil }})) {
             Button("OK",role:.cancel) { store.error=nil }
@@ -75,13 +75,9 @@ struct MainView: View {
                 masthead
                 if let source=store.selected {
                     HStack {
-                        VStack(alignment:.leading,spacing:5) {
-                            Text("DEINE QUELLE").font(.caption2.weight(.bold)).foregroundStyle(aqua).tracking(2)
-                            Text(source.name).font(.title2.bold()).lineLimit(1)
-                            Text(store.loading ? "Playlist wird geladen …" : "\(store.channels.count) Streams").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button { store.open(source) } label: { Image(systemName:"arrow.clockwise").padding(13).background(.white.opacity(0.06),in:Circle()) }.accessibilityLabel("Playlist aktualisieren").disabled(store.loading)
+                        playlistChooser(source)
+                        Spacer(minLength:4)
+                        Button { store.open(source,forceRefresh:true) } label: { Image(systemName:"arrow.clockwise").padding(13).background(.white.opacity(0.06),in:Circle()) }.accessibilityLabel("Playlist aktualisieren").disabled(store.loading)
                     }.padding(18).background(panel,in:RoundedRectangle(cornerRadius:20))
                     HStack(spacing:10) {
                         ForEach(Category.allCases,id:\.self) { cat in
@@ -126,6 +122,30 @@ struct MainView: View {
                 }
             }.padding(20)
         }.background(night).toolbar(.hidden,for:.navigationBar)
+    }
+    func playlistChooser(_ source: Source) -> some View {
+        Menu {
+            ForEach(store.sources) { entry in
+                Button {
+                    if entry.id != source.id { store.open(entry) }
+                } label: {
+                    if entry.id == source.id { Label(entry.name,systemImage:"checkmark.circle.fill") }
+                    else { Text(entry.name) }
+                }
+            }
+            Divider()
+            Button { adding=true } label: { Label("Neue Playlist hinzufügen",systemImage:"plus.circle") }
+        } label: {
+            VStack(alignment:.leading,spacing:7) {
+                Text("AKTIVE PLAYLIST").font(.caption2.weight(.bold)).foregroundStyle(aqua).tracking(1.5)
+                HStack(spacing:8) {
+                    Text(source.name).font(.title2.bold()).lineLimit(1).foregroundStyle(.white)
+                    Image(systemName:"chevron.down.circle.fill").font(.subheadline).foregroundStyle(aqua)
+                }
+                Text(store.loading ? "Playlist wird geladen …" : "\(store.channels.count) Streams · \(store.sources.count) Playlists").font(.subheadline).foregroundStyle(.secondary)
+                Text("Playlist wechseln").font(.caption.weight(.semibold)).foregroundStyle(aqua)
+            }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+        }.accessibilityLabel("Playlist wechseln")
     }
     var searchBar: some View {
         HStack {
@@ -173,8 +193,8 @@ struct MainView: View {
     }
     var sourcesView: some View {
         ScrollView { VStack(alignment:.leading,spacing:18) {
-            Text("Meine Quellen").font(.largeTitle.bold())
-            Button { adding=true } label: { Label("Quelle hinzufügen",systemImage:"plus.circle.fill").fontWeight(.semibold).frame(maxWidth:.infinity).padding(15).background(aqua,in:RoundedRectangle(cornerRadius:14)).foregroundStyle(night) }
+            Text("Meine Playlists").font(.largeTitle.bold())
+            Button { adding=true } label: { Label("Playlist hinzufügen",systemImage:"plus.circle.fill").fontWeight(.semibold).frame(maxWidth:.infinity).padding(15).background(aqua,in:RoundedRectangle(cornerRadius:14)).foregroundStyle(night) }
             Button { importing=true } label: { Label("M3U-Datei importieren",systemImage:"folder").frame(maxWidth:.infinity).padding(15).background(panel,in:RoundedRectangle(cornerRadius:14)) }
             ForEach(store.sources) { source in
                 HStack {
