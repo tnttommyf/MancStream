@@ -34,3 +34,14 @@ test('portable snapshot uses only records and maps the two native SHA-256 repres
   env.book={records:{[Buffer.from(id,'hex').toString('base64')]:{fav:true}},address:'private',password:'secret'}
   assert.equal(JSON.stringify(env.snapshot()),JSON.stringify({records:{[id]:{fav:true}}}))
 })
+test('playlist refresh preserves records across signed URL changes and rejects ambiguous matches',()=>{
+  const {reconcile}=require('../Web/library')
+  const book={records:{a:{fav:true,position:72}}}
+  const item=id=>({id,group:'Movies',name:'Test',kind:'movies',meta:{}})
+  assert.deepEqual(reconcile(book,[item('a')]),[])
+  assert.deepEqual(reconcile(book,[item('b')]),[])
+  assert.deepEqual(book.records.b,{fav:true,position:72})
+  assert.equal(reconcile(book,[item('c'),item('d')]).length,2)
+  assert.equal(book.records.c,undefined)
+  assert.equal(book.records.b.position,72)
+})

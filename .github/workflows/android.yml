@@ -18,6 +18,7 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - run: gradle -p android assembleDebug
+      - run: python3 Tests/package.py android/build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MancStream-debug

@@ -35,15 +35,15 @@ window.boot=data=>{
   state.notes||=[]
 }
 window.library=data=>{
+  if(lib.selected!==data.selected&&autoNext)cancel()
   lib=data
   items=indexItems(lib.items)
   itemMap=new Map(items.map(x=>[x.id,x]))
   book=state.books[lib.selected]??={records:{}}
   if(!lib.loading&&!lib.error&&items.length){
     updated=Date.now()
-    const old=new Set(book.ids||[])
-    const fresh=items.filter(x=>!old.has(x.id))
-    if(old.size){
+    const fresh=reconcile(book,items)
+    if(fresh.length){
       const now=Date.now()
       for(const x of fresh)patch(x,{added:now})
       if(fresh.length&&state.notify!==false){
@@ -51,13 +51,12 @@ window.library=data=>{
         remind(now+5000,fresh.length+t(' new entries',' neue Einträge'))
       }
     }
-    book.ids=items.map(x=>x.id)
     save()
   }
   if(page!=='settings'||param!==0||!document.activeElement?.matches('input'))draw()
 }
 window.progress=(id,p,d,end)=>{
-  const x=items.find(a=>a.id===id)
+  const x=itemMap.get(id)
   if(!x)return
   const r=rec(x)
   patch(x,{position:x.kind==='live'||end?0:p,duration:d,time:Date.now(),done:end||r.done,seconds:(r.seconds||0)+Math.min(5,Math.max(0,(Date.now()-(r.time||Date.now()))/1000))})

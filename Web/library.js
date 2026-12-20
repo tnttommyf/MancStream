@@ -42,3 +42,36 @@ function quiet(now,holiday=false){
   return now.getHours()<7||now.getHours()>=(holiday||[0,6].includes(now.getDay())?22:21)
 }
 if(typeof module!=='undefined')module.exports={indexItems,match,episodes,unique,remaining,quiet}
+
+// Map personal records only when both the original and updated identity are unique.
+// A changed token in a signed stream URL must not erase the user's progress.
+function identity(x){
+  return JSON.stringify([x.kind,x.group,x.meta['tvg-id']||'',x.name])
+}
+function reconcile(book,items){
+  const old=new Set(book.ids||[])
+  const counts=new Map()
+  const lookup=new Map(Object.entries(book.lookup||{}))
+  const ids=new Set(items.map(x=>x.id))
+  for(const x of items){
+    const key=identity(x)
+    counts.set(key,(counts.get(key)||0)+1)
+  }
+  const fresh=[]
+  for(const x of items){
+    const key=identity(x)
+    const previous=lookup.get(key)
+    const migrated=counts.get(key)===1&&previous&&!ids.has(previous)&&!old.has(x.id)
+    if(migrated&&book.records[previous]&&!book.records[x.id]){
+      book.records[x.id]=book.records[previous]
+      delete book.records[previous]
+    }
+    if(!old.has(x.id)&&!migrated)fresh.push(x)
+    if(counts.get(key)===1)lookup.set(key,x.id)
+    else lookup.delete(key)
+  }
+  book.lookup=Object.fromEntries([...lookup].filter(([,id])=>ids.has(id)||book.records[id]))
+  book.ids=[...ids]
+  return old.size?fresh:[]
+}
+if(typeof module!=='undefined')module.exports.reconcile=reconcile

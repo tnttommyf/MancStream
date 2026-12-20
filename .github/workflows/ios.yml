@@ -24,6 +24,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/MancStream.app Payload/
           zip -qr MancStream.ipa Payload
           unzip -t MancStream.ipa
+          python3 Tests/package.py MancStream.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: MancStream-IPA
