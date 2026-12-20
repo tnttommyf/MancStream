@@ -150,11 +150,24 @@ struct PlayerScreen: View {
     let tuned:(String) async -> String
     let displayName:String
     @ObservedObject private var clock=SleepClock.shared
+    let resolve:(Channel) async -> URL?
     let favourites:[String]
     let measure:(String,Double)->Void
     @State private var query=""
     @State private var group=""
     @State private var onlyStars=false
+    @State private var expanded=false
+    @State private var showing=true
+    @State private var drawer=false
+    @State private var hideTask:Task<Void,Never>?
+    private func reveal(){
+        hideTask?.cancel()
+        showing=true
+        hideTask=Task {
+            do {try await Task.sleep(nanoseconds:3_500_000_000)} catch {return}
+            if !UIAccessibility.isVoiceOverRunning {showing=false}
+        }
+    }
     @State private var triedAlternate=false
     private var visible:[Channel] {
         let rank=Dictionary(uniqueKeysWithValues:favourites.enumerated().map{($1,$0)})
@@ -182,7 +195,7 @@ struct PlayerScreen: View {
     let swipe: (Int) -> Void
     let sample: (Double,Bool) -> Void
     let report: (String,Double,Double,Bool) -> Void
-    init(channel:Channel,stations:[Channel]=[],favourites:[String]=[],measure:@escaping(String,Double)->Void={_,_ in},title:String="",tuned:@escaping(String)async->String={_ in ""},resume:Double = 0,german:Bool = true,hasNext:Bool = false,swipe:@escaping(Int)->Void = {_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(String,Double,Double,Bool)->Void = {_,_,_,_ in}) {
+    init(channel:Channel,stations:[Channel]=[],resolve:@escaping(Channel)async->URL?={_ in nil},favourites:[String]=[],measure:@escaping(String,Double)->Void={_,_ in},title:String="",tuned:@escaping(String)async->String={_ in ""},resume:Double = 0,german:Bool = true,hasNext:Bool = false,swipe:@escaping(Int)->Void = {_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(String,Double,Double,Bool)->Void = {_,_,_,_ in}) {
         self.resume = resume
         self.german = german
         self.hasNext = hasNext
@@ -191,6 +204,7 @@ struct PlayerScreen: View {
         self.report = report
         _channel=State(initialValue:channel)
         self.stations=stations
+        self.resolve=resolve
         self.favourites=favourites
         self.measure=measure
         _group=State(initialValue:channel.group)
@@ -247,7 +261,8 @@ struct PlayerScreen: View {
     }
     private var video: some View {
         NativeVideoPlayer(player:session.player,gravity:gravity,live:live)
-            .aspectRatio(16/9,contentMode:.fit)
+            .aspectRatio(expanded ? nil : 16/9,contentMode:.fit)
+            .simultaneousGesture(TapGesture().onEnded { if expanded {reveal()} })
             .overlay(alignment:.topLeading) {
                 if notice { StationNotice(station:channel,programme:programme).allowsHitTesting(false) }
             }
@@ -286,6 +301,8 @@ struct PlayerScreen: View {
                     }
                 }
                 Spacer()
+                Button { expanded=true;reveal() } label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}
+                    .accessibilityLabel(tr("Full screen","Vollbild"))
                 Menu {
                     ForEach([0.5,0.75,1,1.25,1.5,1.75,2],id: \.self) { rate in
                         Button(String(rate)+"×") { session.player.defaultRate = Float(rate); session.player.rate = Float(rate) }
@@ -304,8 +321,35 @@ struct PlayerScreen: View {
             }
         }
     }
+    @ViewBuilder private var overlay:some View {
+        if expanded {
+            ZStack(alignment:.topTrailing) {
+                if drawer {
+                    ScrollView {StationList(stations:visible,current:channel.id){ next in
+                        switchTo(next);drawer=false;reveal()
+                    }}.padding(.top,52).frame(maxWidth:UIScreen.main.bounds.width*0.68).background(.black.opacity(0.94))
+                }
+                if showing || drawer {
+                    HStack(spacing:16) {
+                        if !stations.isEmpty {
+                            Button { step(-1);reveal() } label:{Image(systemName:"backward.end.fill")}
+                            Button {drawer.toggle();reveal()} label:{Image(systemName:"list.bullet")}
+                            Button { step(1);reveal() } label:{Image(systemName:"forward.end.fill")}
+                        }
+                        Button {expanded=false;drawer=false} label:{ Image(systemName:"xmark.circle.fill").font(.title2) }
+                            .accessibilityLabel(tr("Exit full screen","Vollbild schließen"))
+                    }.padding(12).background(.black.opacity(0.75),in:Capsule())
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
+            if let date=clock.deadline {
+                Text(date,style:.timer).font(.caption.monospacedDigit()).padding(6).background(.black.opacity(0.6))
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading).allowsHitTesting(false)
+            }
+        }
+    }
     var body: some View {
-        VStack(spacing:6) {
+        VStack(spacing:expanded ? 0:6) {
+            if !expanded {
             HStack {
                 Button {
                     savePosition(); session.close(); dismiss()
@@ -315,7 +359,10 @@ struct PlayerScreen: View {
                 Spacer()
                 ShareLink(item:channel.name) { Image(systemName:"square.and.arrow.up").font(.title3) }.accessibilityLabel(tr("Share name","Sendernamen teilen"))
             }.padding(.vertical,4)
-            video.frame(maxHeight:stations.isEmpty ? .infinity : UIScreen.main.bounds.height*0.34)
+            }
+            video.frame(maxWidth:.infinity,maxHeight:expanded || stations.isEmpty ? .infinity : UIScreen.main.bounds.height*0.34)
+                .overlay {overlay}
+            if !expanded {
             tools
             if session.expired {
                 VStack(spacing:10) {
@@ -366,13 +413,16 @@ struct PlayerScreen: View {
                 ScrollView { StationList(stations:visible,current:channel.id,choose:switchTo) }.disabled(locked)
             }
             Spacer(minLength:0)
-        }.padding(.horizontal,12).background(Color.black.ignoresSafeArea()).tint(playerAccent).preferredColorScheme(.dark)
+            }
+        }.onChange(of:failed){_,value in if value {expanded=false}}
+        .onChange(of:session.expired){_,value in if value {expanded=false}}
+        .padding(.horizontal,expanded ? 0:12).background(Color.black.ignoresSafeArea()).tint(playerAccent).preferredColorScheme(.dark)
         .onAppear { if !started { started=true
             session.measure=measure
             session.track(channel.id)
             if channel.category != .live && resume.isFinite { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
             session.play(); if !stations.isEmpty { announce() } } }
-        .onDisappear { session.close() }
+        .onDisappear { hideTask?.cancel() }
         // Do not pause on backgrounding: PiP must continue while Telegram is open.
         .onChange(of:scenePhase) { _,_ in session.checkDeadline() }
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemFailedToPlayToEndTime)) { note in
@@ -382,6 +432,7 @@ struct PlayerScreen: View {
             if let item = note.object as? AVPlayerItem, item === session.player.currentItem {
                 if !stations.isEmpty { interrupted=true;return }
                 clock.check(); if session.expired { return }; session.flush(false)
+                session.close()
                 report(channel.id,0,0,true)
                 dismiss()
             }
@@ -412,10 +463,16 @@ struct PlayerScreen: View {
                 if let item=session.player.currentItem,!failed {
                     let player=session.player
                     if item.status == .failed || interrupted {
-                        if !triedAlternate,let url=channel.alternate,url != channel.url {
-                            triedAlternate=true; interrupted=false; session.tune(url)
-                            if lastPosition>0 { await player.seek(to:CMTime(seconds:lastPosition,preferredTimescale:600)) }
-                            continue
+                        if !triedAlternate,channel.category != .live {
+                            triedAlternate=true
+                            var alternative=channel.alternate
+                            if alternative==nil { alternative=await resolve(channel) }
+                            guard !Task.isCancelled,player.currentItem === item,!session.expired else {continue}
+                            if let url=alternative,url != channel.url {
+                                interrupted=false; session.tune(url)
+                                if lastPosition>0 { await player.seek(to:CMTime(seconds:lastPosition,preferredTimescale:600)) }
+                                continue
+                            }
                         }
                         let error=item.error as NSError?
                         let code=(error?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code ?? error?.code

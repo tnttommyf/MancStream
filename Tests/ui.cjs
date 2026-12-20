@@ -189,6 +189,55 @@ const assert=require('node:assert/strict')
  await p.getByRole('button',{name:'Mark as watched'}).click()
  assert.equal(await cover.count(),0)
  assert.equal(await p.evaluate(()=>rec(items[0]).done),true)
+ await p.evaluate(()=>{
+   go('Home',null,true)
+   const data={sources:[{id:'a2',name:'Kong'}],selected:'a2',stage:'get_series',items:[
+    ...['alpha','beta','gamma'].map(id=>({id,name:id,kind:'live',group:'Channels'})),
+    {id:'m',name:'Alpha film',kind:'movies',group:'Drama'},
+    {id:'s',name:'Alpha series',kind:'series',group:'Drama',meta:{seriesID:'1'}},
+    {id:'e',name:'Alpha series S01E01',kind:'series',group:'Drama',meta:{parentID:'s'}}
+   ]}
+   library(data)
+   for(const x of items.slice(0,3))patch(x,{fav:true})
+   library(data)
+ })
+ assert.deepEqual(await p.evaluate(()=>state.notes[0].counts),{live:3,movies:1,series:1})
+ assert.equal(await p.locator('#toast .count').filter({hasText:'+0'}).count(),3)
+ await p.fill('#query','Alpha')
+ assert.equal(await p.locator('#results h2').count(),3)
+ assert.equal(await p.evaluate(()=>document.activeElement.id),'query')
+ await p.fill('#query','')
+ const grip=p.locator('.grip').first()
+ await grip.scrollIntoViewIfNeeded()
+ const a=await grip.boundingBox(),b2=await p.locator('.grip').nth(1).boundingBox()
+ await p.mouse.move(a.x+6,a.y+6);await p.mouse.down();await p.waitForTimeout(460)
+ await p.mouse.move(b2.x+6,b2.y+6);await p.mouse.up()
+ assert.deepEqual(await p.evaluate(()=>stars().map(x=>x.id)),['beta','alpha','gamma'])
+ await p.evaluate(()=>{
+   listened('m',45,Date.now())
+   const data=JSON.stringify(state)
+   boot(data);library({...lib,stage:'restore'})
+ })
+ assert.deepEqual(await p.evaluate(()=>stars().map(x=>x.id)),['beta','alpha','gamma'])
+ assert.equal(await p.evaluate(()=>state.notes.length),2)
+ await p.evaluate(()=>go('settings',8))
+ assert.equal(await p.locator('.chart i').count(),7)
+ assert.match(await p.locator('.metrics').innerText(),/45 s/)
+ await p.evaluate(()=>go('notes'))
+ await p.locator('article .wide').first().click()
+ assert.equal(await p.evaluate(()=>state.notes[0].read),true)
+ await p.evaluate(()=>go('settings',1))
+ for(const width of [320,375,430,844]){
+   await p.setViewportSize({width,height:width===844?390:750})
+   for(const index of await p.evaluate(()=>banners.map((_,i)=>i).filter(i=>!pendingSlots.has(i+1)))){
+     const result=await p.evaluate(i=>{
+       state.banner=i;draw()
+       const img=document.querySelector('.featured')
+       return [document.documentElement.scrollWidth,Math.abs(img.clientHeight-img.clientWidth*9/16)<1?0:1,document.body.style.getPropertyValue('--accent')===('#'+metals[i].split(' ')[1])]
+     },index)
+     assert.deepEqual(result,[width,0,true])
+   }
+ }
  assert.deepEqual(errors,[])
  console.log('Mobile catalogue smoke passed')
  }finally{await b.close()}

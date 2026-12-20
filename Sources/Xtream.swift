@@ -214,6 +214,22 @@ final class Xtream {
         guard !output.isEmpty else { throw XCFailure(warning.isEmpty ? "empty" : warning) }
         return output
     }
+    // Fetch extra provider information only after a failed VOD request.
+    func recovery(_ item:Channel) async throws ->URL? {
+        if item.id.hasPrefix("xc-movie-") {
+            let id=String(item.id.dropFirst("xc-movie-".count))
+            guard Self.valid(id) else {return nil}
+            let data=try await request("get_vod_info&vod_id="+id)
+            guard let json=try JSONSerialization.jsonObject(with:data) as? Row,
+                  var row=json["movie_data"] as? Row else {return nil}
+            let returned=Self.text(row["stream_id"])
+            guard returned.isEmpty || returned==id else {return nil}
+            row["stream_id"]=id
+            let updated=channel(row,kind:"movies",groups:[:])
+            return updated?.alternate ?? updated?.url
+        }
+        return nil
+    }
     func episodes(_ parent:Channel) async throws -> [Channel] {
         guard let id=parent.meta["seriesID"],Self.valid(id) else { throw XCFailure("format") }
         let data=try await request("get_series_info&series_id="+id)

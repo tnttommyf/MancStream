@@ -124,7 +124,15 @@ struct Shell: View {
             web.evaluateJavaScript("window.sleepChange(\(until*1000))",completionHandler:nil)
         }
         .fullScreenCover(item:$playing,onDismiss:{ web.evaluateJavaScript("window.playbackClosed()",completionHandler:nil) }) { item in
-            PlayerScreen(channel:item,stations:playerStations,favourites:favouriteIDs,measure:{ id,elapsed in
+            PlayerScreen(channel:item,stations:playerStations,resolve:{ channel in
+                guard let source=store.selected,source.kind == .provider else {return nil}
+                let client=try? Xtream(source)
+                if let parentID=channel.meta["parentID"],let parent=store.channel(parentID),
+                   let rows=try? await client?.episodes(parent),let next=rows.first(where:{$0.id==channel.id}){
+                    return next.alternate ?? next.url
+                }
+                return try? await client?.recovery(channel)
+            },favourites:favouriteIDs,measure:{ id,elapsed in
                 web.callAsyncJavaScript("window.listened(id,elapsed,stamp)",arguments:["id":id,"elapsed":elapsed,"stamp":Date().timeIntervalSince1970*1000],in:nil,in:.page,completionHandler:nil)
             },title:playerTitle,tuned:{ id in
                 let result = try? await web.invoke("return window.tuned(id)",arguments:["id":id])
