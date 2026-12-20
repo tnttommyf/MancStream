@@ -189,7 +189,7 @@ struct Browser: UIViewRepresentable {
                     _ = try await web.callAsyncJavaScript("window.endBatch()",arguments:[:],in:nil,in:.page)
                 } catch {
                     if !Task.isCancelled {
-                        web.evaluateJavaScript("window.batchFailure()")
+                        _ = try? await web.evaluateJavaScript("window.batchFailure()")
                     }
                 }
             }

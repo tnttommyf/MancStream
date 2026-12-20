@@ -186,9 +186,18 @@ final class Xtream {
             } catch { warning=categories+":"+XCFailure.reason(error) }
             await progress(streams)
             do {
-                let data=try await request(streams)
-                try Self.rows(data) { row in
+                let before=output.count
+                func accept(_ row:Row) {
                     if let x=channel(row,kind:kind,groups:groups),seen.insert(x.id).inserted { output.append(x) }
+                }
+                try Self.rows(try await request(streams),accept)
+                // Some panels return [] without an explicit category_id.
+                if before==output.count {
+                    for id in groups.keys.filter(Self.valid).sorted() {
+                        try Task.checkCancellation()
+                        let data=try await request(streams+"&category_id="+id)
+                        try Self.rows(data,accept)
+                    }
                 }
             } catch { warning=streams+":"+XCFailure.reason(error) }
             try Task.checkCancellation()

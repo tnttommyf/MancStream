@@ -112,6 +112,42 @@ const assert=require('node:assert/strict')
  await click('× 4')
  assert.equal(await p.evaluate(()=>calls.at(-1).ids.length),4)
  assert.equal(await p.getByText('Guide title').count(),4)
+ await p.evaluate(()=>{
+   go('Home',null,true)
+   window.fixture={sources:[{id:'xc',name:'Fixture',kind:'provider'}],selected:'xc'}
+   startBatch({...fixture,stage:'get_live_categories',loading:true})
+ })
+ assert.match(await p.locator('[role=status]').textContent(),/Live-TV-Kategorien/)
+ const imported=await p.evaluate(()=>{
+   startBatch({...fixture,stage:'get_series'})
+   for(let block=0;block<80;block++){
+     appendBatch(Array.from({length:250},(_,i)=>({id:'xc-movie-'+(block*250+i),name:'Title '+i,kind:'movies',group:'Original '+block,meta:{}})))
+   }
+   appendBatch([{id:'xc-show-51',kind:'series',group:'Drama',name:'Test series',meta:{seriesID:'51'}}])
+   endBatch()
+   return items.length
+ })
+ assert.equal(imported,20001)
+ await p.locator('.channels .movies').click()
+ assert.equal(await p.getByText('Original 0',{exact:true}).count(),1)
+ await p.evaluate(()=>go('detail','xc-show-51'))
+ assert.equal(await p.evaluate(()=>calls.at(-1).op),'episodes')
+ await p.evaluate(()=>{
+   startBatch({...fixture,stage:'get_series_info'})
+   appendBatch([{id:'xc-show-51',kind:'series',group:'Drama',name:'Test series',meta:{seriesID:'51'}},
+    {id:'xc-series-9',kind:'series',group:'Drama',name:'Test series S2E3 Pilot',meta:{parentID:'xc-show-51'}}])
+   endBatch()
+ })
+ await click('Abspielen')
+ assert.equal(await p.evaluate(()=>calls.at(-1).value),'xc-series-9')
+ await p.evaluate(()=>go('settings',0))
+ await click('Verbindung prüfen')
+ assert.equal(await p.evaluate(()=>calls.at(-1).op),'check')
+ await p.evaluate(()=>connectionResult('xc','ok'))
+ assert.match(await p.locator('[role=status]').textContent(),/Anmeldung erfolgreich/)
+ await p.evaluate(()=>startBatch({...fixture,error:true,stage:'auth',reason:'auth'}))
+ assert.match(await p.locator('[role=alert]').textContent(),/abgelehnt/)
+ assert.equal(await p.evaluate(()=>items.length),2)
  assert.deepEqual(errors,[])
  console.log('Mobile catalogue smoke passed')
  }finally{await b.close()}

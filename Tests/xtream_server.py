@@ -21,6 +21,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'user_info':{'auth':'1','status':'Active','max_connections':'3','active_cons':1,'exp_date':'2100000000'}})
         elif action in ['get_live_categories','get_vod_categories','get_series_categories']:
             self.reply([{'category_id':'12','category_name':action}])
+        elif action=='get_live_streams' and q.get('category_id')!=['12']:
+            self.reply([])
         elif action=='get_live_streams':
             self.reply([{'category_id':12,'stream_id':51,'stream_icon':'/logos/news.png','name':'News { " }','epg_channel_id':'news'}])
         elif action=='get_vod_streams':

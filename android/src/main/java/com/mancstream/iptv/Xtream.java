@@ -163,7 +163,19 @@ final class Xtream {
             try{rows(section[1],row->groups.put(text(row,"category_id"),text(row,"category_name")));}
             catch(Exception e){warning=section[1]+":"+reason(e);}
             progress.stage(section[2]);
-            try{rows(section[2],row->add(row,section[0],groups,null,"",list,urls,seen));}
+            try{
+                int before=list.length();
+                Row accept=row->add(row,section[0],groups,null,"",list,urls,seen);
+                rows(section[2],accept);
+                if(before==list.length()){
+                    for(String category:groups.keySet()){
+                        if(category.matches("[0-9]+")){
+                            progress.stage(section[2]);
+                            rows(section[2]+"&category_id="+category,accept);
+                        }
+                    }
+                }
+            }
             catch(Exception e){warning=section[2]+":"+reason(e);}
         }
         if(list.length()==0)throw new Failure(warning.isEmpty()?"empty":warning);
