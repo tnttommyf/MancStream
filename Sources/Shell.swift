@@ -55,6 +55,7 @@ struct Shell: View {
                     if command["op"] as? String == "delete" { store.delete(source) }
                     else { store.open(source,forceRefresh:command["op"] as? String == "update") }
                 }
+            case "episodes": store.expandSeries(value)
             case "preview":
                 let ids = (command["ids"] as? [String] ?? []).prefix(4)
                 previews = ids.compactMap { id in store.channels.first { $0.id == id && $0.category == .live } }
@@ -145,37 +146,53 @@ struct Browser: UIViewRepresentable {
                 parent.web.callAsyncJavaScript("window.boot(data)",arguments:["data":UserDefaults.standard.string(forKey:"v2.library") ?? "{}"],in:nil,in:.page,completionHandler:nil)
                 store.restoreSelection()
                 sendLibrary()
+            } else if cmd["op"] as? String == "check",let source=parent.store.selected {
+                if source.kind == .provider {
+                    Task {
+                        var status="ok"
+                        do { try await Xtream(source).authenticate() }
+                        catch { status=XCFailure.reason(error) }
+                        parent.web.callAsyncJavaScript("window.connectionResult(id,status)",arguments:["id":source.id.uuidString,"status":status],in:nil,in:.page,completionHandler:nil)
+                    }
+                } else { parent.store.open(source,forceRefresh:true) }
             } else { parent.action(cmd) }
         }
-        func loadAccount(_ source: Source) async {
-            guard let url = try? Playlist.providerURL(server:source.address,username:source.username,password:source.password),
-                  source.allowHTTP || url.scheme == "https",var components = URLComponents(url:url,resolvingAgainstBaseURL:false) else { return }
-            components.path = String(components.path.dropLast(7))+"player_api.php"
-            components.percentEncodedQuery = components.percentEncodedQuery?.components(separatedBy:"&type=").first
-            guard let endpoint = components.url else { return }
-            let session = URLSession(configuration:.ephemeral)
-            defer { session.finishTasksAndInvalidate() }
-            guard let (data,_) = try? await session.data(from:endpoint),data.count < 1000000,
-                  let object = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
-                  let info = object["user_info"] as? [String:Any] else { return }
-            func number(_ key:String)->Int { Int(String(describing:info[key] ?? "0")) ?? 0 }
-            parent.web.callAsyncJavaScript("window.account(id,expiry,max,active)",arguments:[
-                "id":source.id.uuidString,"expiry":number("exp_date"),"max":number("max_connections"),"active":number("active_cons")
-            ],in:nil,in:.page,completionHandler:nil)
-        }
+        var delivery:Task<Void,Never>?
         func sendLibrary() {
+            delivery?.cancel()
             let store = parent.store
-            if !store.loading,!store.channels.isEmpty,let source = store.selected,source.kind == .provider {
-                Task { await loadAccount(source) }
+            let selected = store.selected?.id.uuidString ?? ""
+            let summaries = store.sources.map { source in
+                ["id":source.id.uuidString,"name":source.name,"kind":source.kind.rawValue,
+                 "address":LibraryStore.presetIDs.contains(source.id.uuidString) ? source.address : ""]
             }
-            let entries = store.channels.map { item -> [String:Any] in
-                ["id":item.id,"name":item.name,"group":item.group,"logo":item.logo?.absoluteString ?? "",
-                 "kind":item.category == .series ? "series" : item.category == .movies ? "movies" : "live",
-                 "fav":store.favorites.contains(item.id),"meta":item.meta]
+            let state:[String:Any] = ["sources":summaries,"selected":selected,"loading":store.loading,
+                "error":store.error != nil,"reason":store.providerError,"stage":store.phase,
+                "warning":store.providerWarning,"account":store.account]
+            let channels=store.channels, favorites=store.favorites
+            let web=parent.web
+            delivery=Task {
+                do {
+                    _ = try await web.callAsyncJavaScript("window.startBatch(data)",arguments:["data":state],in:nil,in:.page)
+                    if store.loading || store.error != nil { return }
+                    for start in stride(from:0,to:channels.count,by:250) {
+                        try Task.checkCancellation()
+                        let rows=channels[start..<min(start+250,channels.count)].map { item -> [String:Any] in
+                            let id=item.id
+                            let kind=item.category == .series ? "series" : item.category == .movies ? "movies" : "live"
+                            return ["id":id,"name":item.name,"group":item.group,"logo":item.logo?.absoluteString ?? "",
+                                    "kind":kind,"fav":favorites.contains(id),"meta":item.meta]
+                        }
+                        _ = try await web.callAsyncJavaScript("window.appendBatch(rows)",arguments:["rows":rows],in:nil,in:.page)
+                    }
+                    try Task.checkCancellation()
+                    _ = try await web.callAsyncJavaScript("window.endBatch()",arguments:[:],in:nil,in:.page)
+                } catch {
+                    if !Task.isCancelled {
+                        web.evaluateJavaScript("window.batchFailure()")
+                    }
+                }
             }
-            let data:[String:Any] = ["sources":store.sources.map { ["id":$0.id.uuidString,"name":$0.name,"address":LibraryStore.presetIDs.contains($0.id.uuidString) ? $0.address : ""] },
-                "selected":store.selected?.id.uuidString ?? "", "loading":store.loading,"error":store.error != nil,"items":entries]
-            parent.web.callAsyncJavaScript("window.library(data)",arguments:["data":data],in:nil,in:.page,completionHandler:nil)
         }
     }
 }

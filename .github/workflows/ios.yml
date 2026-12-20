@@ -16,6 +16,12 @@ jobs:
         run: |
           swiftc Sources/Playlist.swift Sources/SleepCountdown.swift Tests/ParserSmoke.swift -o /tmp/parser-smoke
           /tmp/parser-smoke
+      - name: Verify native Xtream import on port 8080
+        run: |
+          python3 Tests/xtream_server.py &
+          trap 'kill $!' EXIT
+          swiftc Sources/Source.swift Sources/Playlist.swift Sources/Xtream.swift Tests/XtreamSmoke.swift -o /tmp/xc-smoke
+          /tmp/xc-smoke
       - name: Compile unsigned iPhone app
         run: xcodebuild -project MancStream.xcodeproj -scheme MancStream -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - name: Package IPA

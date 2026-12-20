@@ -1,0 +1,21 @@
+import Foundation
+@main struct XtreamSmoke {
+    static func main() async throws {
+        var source=Source(name:"Fixture",kind:.provider,address:"http://127.0.0.1:8080/test",username:"a+b &",password:"p?/+#",allowHTTP:true)
+        let client=try Xtream(source)
+        let items=try await client.catalogue { _ in }
+        precondition(items.count==12002 && client.warning.isEmpty)
+        precondition(client.account["max_connections"]==3)
+        precondition(items[0].group=="get_live_categories" && items[0].category == .live)
+        precondition(items[0].logo?.path=="/logos/news.png" && items[0].url.port==8080)
+        precondition(items[1].group=="get_vod_categories" && items[1].url.pathExtension=="mkv")
+        let series=items.last!
+        precondition(series.group=="get_series_categories" && series.logo != nil)
+        let episodes=try await client.episodes(series)
+        precondition(episodes.first?.name=="Example S2E3 Pilot")
+        source.password="invalid"
+        do { try await Xtream(source).authenticate();fatalError("Expected login rejection") }
+        catch let e as XCFailure { precondition(e.code=="auth") }
+        print("Xtream loopback checks passed")
+    }
+}

@@ -48,8 +48,8 @@ window.library=data=>{
   book=state.books[lib.selected]??={records:{}}
   if(!lib.loading&&!lib.error&&items.length){
     updated=Date.now()
-    const fresh=reconcile(book,items)
-    if(fresh.length){
+    const fresh=reconcile(book,items.filter(x=>!x.meta.parentID))
+    if(fresh.length&&!lib.warning){
       const now=Date.now()
       for(const x of fresh)patch(x,{added:now})
       if(fresh.length&&state.notify!==false){
@@ -96,6 +96,7 @@ function go(next,p,reset=false){
   if(reset)stack=[]
   else stack.push([page,param,filter,limit,scrollY])
   page=next;param=p;filter='';limit=60;draw();scrollTo(0,0)
+  if(page==='detail'&&itemMap.get(p)?.meta.seriesID&&!items.some(x=>x.meta.parentID===p))send('episodes',p)
 }
 window.backPage=()=>{
   send('preview','',{ids:[]})
@@ -107,7 +108,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('button')
   if(b)actions[b.dataset.action]?.()
 })
-function image(x,cls=''){return /^https:\/\//i.test(x.logo)?'<img loading="lazy" referrerpolicy="no-referrer" class="'+cls+'" src="'+esc(x.logo)+'" alt="">':'▷'}
+function image(x,cls=''){return /^https?:\/\//i.test(x.logo)?'<img loading="lazy" referrerpolicy="no-referrer" class="'+cls+'" src="'+esc(x.logo)+'" alt="">':'▷'}
 function tile(x){
   const r=rec(x)
   return button('<div class="cover">'+image(x)+'</div>'+(r.done?'✅ ':'')+(fav(x)?'★ ':'')+esc(x.name)+(r.position&&r.duration?'<progress value="'+r.position+'" max="'+r.duration+'"></progress>':''),()=>go('detail',x.id),'tile')
@@ -130,7 +131,7 @@ function home(){
     '<section class="channels">'+['live','movies','series'].map(k=>button(icon(k)+kinds()[k],()=>go('kind',k),'metal '+k)).join('')+'</section>'+
     shelf(t('Continue Watching','Weiterschauen'),h.filter(x=>rec(x).position&&!watched(x)))+
     shelf(t('New Movies','Neue Filme'),m)+shelf(t('New Series','Neue Serien'),unique(s,x=>x.show))+
-    shelf(t('New Episodes','Neue Folgen'),s)+
+    shelf(t('New Episodes','Neue Folgen'),s.filter(x=>!x.meta.seriesID))+
     (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),suggested([...m,...s]))+(last?shelf(t('Because You Watched','Weil du das gesehen hast')+' · '+last.name,suggested(items,last)):''))+
     shelf(t('Recently Watched Channels','Zuletzt gesehene Sender'),historyOf(l))+shelf(t('Favourite Channels','Lieblingssender'),l.filter(fav))+shelf(t('History','Verlauf'),h)
 }
@@ -138,7 +139,7 @@ function search(xs){
   return '<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(xs.filter(x=>match(x,filter)))
 }
 function catalogue(){
-  const xs=items.filter(x=>x.kind===param)
+  const xs=items.filter(x=>x.kind===param&&!x.meta.parentID)
   const opts=[t('All','Alle'),param==='live'?t('Favourite Channels','Lieblingssender'):tabs()[1]]
   if(param!=='live')opts.push(t('New','Neu'),t('History','Verlauf'))
   let html='<h1>'+kinds()[param]+'</h1><div class="row">'+opts.map((a,i)=>button(a,()=>{filter=i;draw()},i===Number(filter)?'on':'')).join('')+'</div>'
@@ -152,8 +153,10 @@ function detail(){
   const x=items.find(a=>a.id===param)
   if(!x)return home()
   const m=x.meta
+  const first=m.seriesID?episodes(x,items)[0]:x
   let html=image(x,'detail')+'<h1>'+esc(x.name)+'</h1><b>'+esc([x.group,m.year,m.release].filter(Boolean).join(' · '))+'</b><p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>'+
-    button('▶ '+(rec(x).position?t('Resume','Fortsetzen'):t('Play','Abspielen')),()=>play(x),'wide metal')+
+    (first?button('▶ '+(rec(first).position?t('Resume','Fortsetzen'):t('Play','Abspielen')),()=>play(first),'wide metal'):
+      lib.loading?'':button(t('Load episodes','Folgen laden'),()=>send('episodes',x.id),'wide'))+
     button((fav(x)?'★ ':'☆ ')+(x.kind==='live'?t('Favourite','Favorit'):tabs()[1]),()=>{patch(x,{fav:!fav(x)});save();draw()})
   if(x.meta.trailer)html+=button('Trailer',()=>send('extra',x.id,{de:!!state.de}))
   if(x.kind==='live')html+=epg(x,true)+catchup(x)+button(t('TV Guide','TV-Programm'),()=>go('guide'),'wide')
@@ -175,7 +178,7 @@ const value=id=>document.getElementById(id)?.value||''
 function playlists(){
   return presetBar(true)+picker()+lib.sources.map(s=>'<div class="line"><strong>'+esc(s.name)+'</strong>'+button(t('Delete','Löschen'),()=>go('delete',s),'link')+'</div>').join('')+
     '<h2>'+t('Refresh on launch and every','Beim Start und alle')+'</h2><select id="interval">'+[3,6,12,24,48,62].map(n=>'<option '+((state.hours||24)==n?'selected':'')+' value="'+n+'">'+n+' h</option>').join('')+'</select>'+
-    (lib.selected?'<h2>'+t('Stream limit','Stream-Limit')+' · '+(book.active??'–')+' '+t('active','aktiv')+'</h2><input id="max" type="number" min="1" value="'+esc(book.max)+'"><h2>'+t('Expiry','Ablaufdatum')+'</h2><input id="expiry" type="date" value="'+esc(book.expiry)+'">'+(book.expiry?remaining(book.expiry)+t(' days',' Tage'):'')+button(t('Check connection','Verbindung prüfen'),()=>send('update',lib.selected),'wide'):'')+
+    (lib.selected?'<h2>'+t('Stream limit','Stream-Limit')+' · '+(book.active??'–')+' '+t('active','aktiv')+'</h2><input id="max" type="number" min="1" value="'+esc(book.max)+'"><h2>'+t('Expiry','Ablaufdatum')+'</h2><input id="expiry" type="date" value="'+esc(book.expiry)+'">'+(book.expiry?remaining(book.expiry)+t(' days',' Tage'):'')+checkButton():'')+
     '<h2>'+t('Add playlist','Playlist hinzufügen')+'</h2><select id="kind"><option value="link">M3U / M3U8</option><option value="provider">Xtream Codes</option><option value="direct">Direct</option></select>'+
     '<input id="name" placeholder="Name"><input id="address" type="url" autocomplete="off" placeholder="https://"><div id="auth" hidden><input id="user" placeholder="'+t('Username','Benutzername')+'"><input id="pass" type="password" placeholder="'+t('Password','Passwort')+'"></div><p id="validation"></p>'+
     button(t('Save','Speichern'),()=>{
@@ -231,7 +234,7 @@ function draw(){
   for(const [k,v] of Object.entries({accent:colours[theme],base:bases[theme],glow:colours[banner%14],x:55+banner*13%45+'%',y:banner*23%100+'%'}))document.body.style.setProperty('--'+k,v)
   main.dataset.page=page
   main.innerHTML=topBar()+
-    (lib.loading?'<progress></progress>':lib.error?'<p>'+t('Could not load playlist','Playlist konnte nicht geladen werden')+'</p>':'')+
+    importStatus()+
     (autoNext?button(t('Next episode','Nächste Folge')+' · '+seconds+' · '+t('Cancel','Abbrechen'),cancel,'wide'):'')+content()
   nav.innerHTML=tabs().map((s,i)=>{
     const dest=['Home','watch','suggest','menu'][i]

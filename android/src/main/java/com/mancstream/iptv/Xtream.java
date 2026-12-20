@@ -1,0 +1,192 @@
+package com.mancstream.iptv;
+
+import com.google.gson.*;
+import com.google.gson.stream.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import javax.net.ssl.SSLException;
+
+final class Xtream {
+    interface Progress { void stage(String action); }
+    interface Row { void read(JsonObject item) throws Exception; }
+    static class Failure extends IOException {
+        final String code;
+        Failure(String code){super(code);this.code=code;}
+    }
+    static String reason(Exception e){
+        if(e instanceof Failure)return ((Failure)e).code;
+        if(e instanceof UnknownHostException)return "dns";
+        if(e instanceof SocketTimeoutException)return "timeout";
+        if(e instanceof SSLException)return "tls";
+        if(e instanceof ConnectException)return "connect";
+        if(e instanceof JsonParseException||e instanceof MalformedJsonException||e instanceof EOFException||e instanceof IllegalStateException)return "format";
+        return "network";
+    }
+    private static String text(JsonObject obj,String key){
+        JsonElement v=obj.get(key);
+        return v!=null&&v.isJsonPrimitive()?v.getAsString().trim():"";
+    }
+    private static long number(JsonObject o,String key){
+        try{return Long.parseLong(text(o,key));}catch(NumberFormatException e){return 0;}
+    }
+    private static String encode(String v)throws Exception{
+        return URLEncoder.encode(v,"UTF-8").replace("+","%20").replace("*","%2A").replace("%7E","~");
+    }
+    private final String base,api,path;
+    private final boolean allowHTTP;
+    private String liveExt="m3u8";
+    final JSONObject account=new JSONObject();
+    String warning="";
+    Xtream(JSONObject source)throws Exception{
+        base=source.getString("value").replaceAll("/+$","").replaceFirst("/(get|player_api)\\.php$","");
+        URL server=new URL(base);
+        allowHTTP=source.optBoolean("allowHTTP")&&server.getProtocol().equals("http");
+        if(!(server.getProtocol().equals("https")||allowHTTP)||server.getUserInfo()!=null||server.getQuery()!=null||server.getRef()!=null)throw new Failure("address");
+        String user=encode(source.getString("user")),password=encode(source.getString("pass"));
+        if(user.isEmpty()||password.isEmpty())throw new Failure("auth");
+        api=base+"/player_api.php?username="+user+"&password="+password;
+        path="/"+user+"/"+password+"/";
+    }
+    private JsonReader request(String action)throws Exception{
+        URL url=new URL(api+(action.isEmpty()?"":"&action="+action));
+        for(int redirects=0;redirects<4;redirects++){
+            HttpURLConnection c=(HttpURLConnection)url.openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setUseCaches(false);
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(60000);
+            int status=c.getResponseCode();
+            if(status>=300&&status<400){
+                String location=c.getHeaderField("Location");
+                c.disconnect();
+                if(location==null)throw new Failure("http"+status);
+                URL next=new URL(url,location);
+                if(!url.getHost().equalsIgnoreCase(next.getHost())||
+                    !(next.getProtocol().equals("https")||(url.getProtocol().equals("http")&&next.getProtocol().equals("http"))))
+                    throw new Failure("redirect");
+                url=next;continue;
+            }
+            if(status<200||status>=300){c.disconnect();throw new Failure("http"+status);}
+            InputStream body=new FilterInputStream(c.getInputStream()){
+                @Override public void close()throws IOException{try{super.close();}finally{c.disconnect();}}
+            };
+            JsonReader reader=new JsonReader(new BufferedReader(new InputStreamReader(body,"UTF-8"),65536));
+            reader.setStrictness(Strictness.STRICT);
+            return reader;
+        }
+        throw new Failure("redirect");
+    }
+    private JsonObject object(String action)throws Exception{
+        try(JsonReader r=request(action)){
+            JsonElement value=JsonParser.parseReader(r);
+            if(!value.isJsonObject())throw new Failure("format");
+            return value.getAsJsonObject();
+        }
+    }
+    void authenticate()throws Exception{
+        JsonElement info=object("").get("user_info");
+        if(info==null||!info.isJsonObject())throw new Failure("format");
+        JsonObject user=info.getAsJsonObject();
+        String status=text(user,"status").toLowerCase(Locale.ROOT);
+        if(Arrays.asList("expired","banned","disabled").contains(status))throw new Failure(status);
+        if(!Arrays.asList("1","true").contains(text(user,"auth"))||!(status.isEmpty()||status.equals("active")))throw new Failure("auth");
+        for(String key:new String[]{"exp_date","max_connections","active_cons"})account.put(key,number(user,key));
+        JsonElement formats=user.get("allowed_output_formats");
+        if(formats!=null&&formats.isJsonArray()){
+            JsonArray list=formats.getAsJsonArray();
+            if(list.contains(new JsonPrimitive("ts"))&&!list.contains(new JsonPrimitive("m3u8")))liveExt="ts";
+        }
+    }
+    private void rows(String action,Row consume)throws Exception{
+        try(JsonReader r=request(action)){
+            r.beginArray();
+            while(r.hasNext()){
+                JsonElement item=JsonParser.parseReader(r);
+                if(item.isJsonObject())consume.read(item.getAsJsonObject());
+            }
+            r.endArray();
+            if(r.peek()!=JsonToken.END_DOCUMENT)throw new Failure("format");
+        }
+    }
+    private String logo(String raw){
+        if(raw.isEmpty()||raw.contains(path)||raw.toLowerCase(Locale.ROOT).contains("password="))return "";
+        try{
+            URL url=new URL(new URL(base+"/"),raw);
+            if(url.getUserInfo()==null&&(url.getProtocol().equals("https")||(allowHTTP&&url.getProtocol().equals("http"))))return url.toString();
+        }catch(MalformedURLException ignored){}
+        return "";
+    }
+    private void add(JsonObject row,String kind,Map<String,String> groups,JSONObject parent,String season,
+                     JSONArray list,Map<String,String> urls,Set<String> seen)throws Exception{
+        boolean show=kind.equals("series")&&parent==null;
+        String id=text(row,parent!=null?"id":show?"series_id":"stream_id");
+        if(!id.matches("[0-9]+"))return;
+        String type=show?"show":kind.equals("movies")?"movie":kind;
+        String key="xc-"+type+"-"+id;
+        if(!seen.add(key))return;
+        String group=text(row,"category_id"),name=text(row,"name");
+        String cover=logo(text(row,show?"cover":"stream_icon"));
+        group=groups.getOrDefault(group,group.isEmpty()?"Other":"#"+group);
+        JSONObject meta=new JSONObject();
+        if(show)meta.put("seriesID",id);
+        else{
+            String ext=text(row,"container_extension");
+            if(!ext.matches("[A-Za-z0-9]{1,10}"))ext="mp4";
+            if(type.equals("live"))ext=liveExt;
+            urls.put(key,base+"/"+type+path+id+"."+ext);
+        }
+        if(parent!=null){
+            String s=text(row,"season"),number=text(row,"episode_num");
+            name=parent.getString("name")+" S"+(s.isEmpty()?season:s)+"E"+(number.isEmpty()?id:number)+" "+text(row,"title");
+            group=parent.getString("group");
+            meta.put("parentID",parent.getString("id"));
+            if(row.has("info")&&row.get("info").isJsonObject())cover=logo(text(row.getAsJsonObject("info"),"movie_image"));
+            if(cover.isEmpty())cover=parent.optString("logo");
+        }
+        for(String field:new String[]{"year","cast","director","plot","releaseDate","epg_channel_id"}){
+            String value=text(row,field);
+            if(!value.isEmpty())meta.put(field.equals("epg_channel_id")?"tvg-id":field.equals("releaseDate")?"release":field,value.substring(0,Math.min(value.length(),1500)));
+        }
+        list.put(new JSONObject().put("id",key).put("name",name.isEmpty()?"#"+id:name).put("group",group)
+            .put("logo",cover).put("kind",kind).put("meta",meta));
+    }
+    JSONArray catalogue(Map<String,String> urls,Progress progress)throws Exception{
+        authenticate();
+        JSONArray list=new JSONArray();
+        Set<String> seen=new HashSet<>();
+        for(String[] section:new String[][]{{"live","get_live_categories","get_live_streams"},{"movies","get_vod_categories","get_vod_streams"},{"series","get_series_categories","get_series"}}){
+            Map<String,String> groups=new HashMap<>();
+            progress.stage(section[1]);
+            try{rows(section[1],row->groups.put(text(row,"category_id"),text(row,"category_name")));}
+            catch(Exception e){warning=section[1]+":"+reason(e);}
+            progress.stage(section[2]);
+            try{rows(section[2],row->add(row,section[0],groups,null,"",list,urls,seen));}
+            catch(Exception e){warning=section[2]+":"+reason(e);}
+        }
+        if(list.length()==0)throw new Failure(warning.isEmpty()?"empty":warning);
+        return list;
+    }
+    JSONArray episodes(JSONObject parent,Map<String,String> urls)throws Exception{
+        String id=parent.getJSONObject("meta").getString("seriesID");
+        if(!id.matches("[0-9]+"))throw new Failure("format");
+        JsonElement seasons=object("get_series_info&series_id="+id).get("episodes");
+        JsonObject groups=new JsonObject();
+        if(seasons!=null&&seasons.isJsonObject())groups=seasons.getAsJsonObject();
+        else if(seasons!=null&&seasons.isJsonArray()){
+            int i=0;
+            for(JsonElement season:seasons.getAsJsonArray())groups.add(String.valueOf(++i),season);
+        }
+        JSONArray list=new JSONArray();
+        Set<String> seen=new HashSet<>();
+        for(Map.Entry<String,JsonElement> season:groups.entrySet()){
+            if(!season.getValue().isJsonArray())continue;
+            for(JsonElement row:season.getValue().getAsJsonArray())if(row.isJsonObject())
+                add(row.getAsJsonObject(),"series",Collections.emptyMap(),parent,season.getKey(),list,urls,seen);
+        }
+        if(list.length()==0)throw new Failure("empty");
+        return list;
+    }
+}

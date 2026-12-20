@@ -28,7 +28,8 @@ function indexItems(items){
   return items
 }
 function episodes(x,items){
-  return items.filter(y=>y.kind==='series'&&y.show===x.show)
+  const parent=x.meta.seriesID?x.id:x.meta.parentID
+  return items.filter(y=>parent?y.meta.parentID===parent:y.kind==='series'&&!y.meta.seriesID&&!y.meta.parentID&&y.show===x.show)
     .sort((a,b)=>a.season-b.season||a.ep-b.ep)
 }
 function unique(xs,key){
@@ -54,11 +55,13 @@ function reconcile(book,items){
   const lookup=new Map(Object.entries(book.lookup||{}))
   const ids=new Set(items.map(x=>x.id))
   for(const x of items){
+    if(x.id.startsWith("xc-"))continue
     const key=identity(x)
     counts.set(key,(counts.get(key)||0)+1)
   }
   const fresh=[]
   for(const x of items){
+    if(x.id.startsWith("xc-")){if(!old.has(x.id))fresh.push(x);continue}
     const key=identity(x)
     const previous=lookup.get(key)
     const migrated=counts.get(key)===1&&previous&&!ids.has(previous)&&!old.has(x.id)

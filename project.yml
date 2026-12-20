@@ -36,6 +36,11 @@ targets:
           - audio
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+          NSExceptionDomains:
+            kongskulltv909.org:
+              NSExceptionAllowsInsecureHTTPLoads: true
+            guides85792.wd.business-cloud-8.ru:
+              NSExceptionAllowsInsecureHTTPLoads: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

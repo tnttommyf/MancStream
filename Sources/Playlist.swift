@@ -7,8 +7,14 @@ struct Channel: Identifiable, Hashable {
     let url: URL
     let logo: URL?
     var meta: [String:String] = [:]
-    var id: String { SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() }
+    var id: String { meta["xcID"] ?? SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() }
     var category: Category {
+        switch meta["kind"] {
+        case "live": return .live
+        case "movies": return .movies
+        case "series": return .series
+        default: break
+        }
         let g = group.lowercased()
         let p = url.path.lowercased()
         if p.contains("/series/") || g.contains("serie") || g.contains("series") { return .series }

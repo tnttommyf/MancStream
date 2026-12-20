@@ -32,7 +32,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     Map<String,String> streams=new HashMap<>();
     ExecutorService io=Executors.newSingleThreadExecutor();
     Handler handler=new Handler(Looper.getMainLooper());
-    int generation;
+    volatile int generation;
+    int delivery;
+    String stage="",reason="",warning="";
+    JSONObject accountData=new JSONObject();
     ExoPlayer player;
     android.media.audiofx.LoudnessEnhancer booster;
     boolean mini;
@@ -98,14 +101,63 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             for(Iterator<String> it=sources.keys();it.hasNext();){
                 String id=it.next();
                 JSONObject entry=sources.getJSONObject(id);
-                JSONObject summary=new JSONObject().put("id",id).put("name",entry.getString("name"));
+                JSONObject summary=new JSONObject().put("kind",entry.optString("kind")).put("id",id).put("name",entry.getString("name"));
                 if(isPreset(id))summary.put("address",entry.getString("value"));
                 list.put(summary);
             }
-            JSONObject state=new JSONObject().put("sources",list).put("items",items).put("selected",selected)
+            JSONObject state=new JSONObject().put("sources",list).put("selected",selected)
+                .put("stage",stage).put("reason",reason).put("warning",warning).put("account",accountData)
                 .put("loading",loading).put("error",error);
-            js("window.library(JSON.parse("+JSONObject.quote(state.toString())+"))");
-        }catch(Exception ignored){}
+            int ticket=++delivery;
+            web.evaluateJavascript("window.startBatch(JSON.parse("+JSONObject.quote(state.toString())+"))",v->{
+                if(!loading&&!error)deliver(ticket,0);
+            });
+        }catch(Exception ignored){js("window.batchFailure()");}
+    }
+    void deliver(int ticket,int offset){
+        if(ticket!=delivery)return;
+        if(offset>=items.length()){js("window.endBatch()");return;}
+        JSONArray batch=new JSONArray();
+        int end=Math.min(offset+250,items.length());
+        for(int i=offset;i<end;i++)batch.put(items.opt(i));
+        web.evaluateJavascript("window.appendBatch(JSON.parse("+JSONObject.quote(batch.toString())+"))",v->deliver(ticket,end));
+    }
+    void check(){
+        String id=selected;
+        JSONObject source=sources.optJSONObject(id);
+        if(source==null)return;
+        if(!"provider".equals(source.optString("kind"))){open(id);return;}
+        io.execute(()->{
+            String result="ok";
+            try{new Xtream(source).authenticate();}catch(Exception e){result=Xtream.reason(e);}
+            String status=result;
+            runOnUiThread(()->js("window.connectionResult("+JSONObject.quote(id)+","+JSONObject.quote(status)+")"));
+        });
+    }
+    void expand(String key)throws Exception{
+        JSONObject source=sources.optJSONObject(selected);
+        if(source==null||!"provider".equals(source.optString("kind")))return;
+        for(int i=0;i<items.length();i++){
+            JSONObject parent=items.getJSONObject(i);
+            if(!key.equals(parent.getString("id"))||!parent.getJSONObject("meta").has("seriesID"))continue;
+            int token=++generation;
+            stage="get_series_info";reason="";publish(true,false);
+            io.execute(()->{
+                try{
+                    Map<String,String> urls=new HashMap<>();
+                    JSONArray episodes=new Xtream(source).episodes(parent,urls);
+                    runOnUiThread(()->{
+                        if(token!=generation)return;
+                        for(int n=0;n<episodes.length();n++){
+                            JSONObject ep=episodes.optJSONObject(n);
+                            if(!streams.containsKey(ep.optString("id")))items.put(ep);
+                        }
+                        streams.putAll(urls);publish(false,false);
+                    });
+                }catch(Exception e){runOnUiThread(()->{if(token==generation){reason=Xtream.reason(e);publish(false,true);}});}
+            });
+            return;
+        }
     }
     void command(JSONObject o)throws Exception{
         String value=o.optString("value");
@@ -136,6 +188,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 open(value.equals(selected)?"":selected);break;
             case "open":case "update":open(value);break;
             case "clear":web.clearCache(true);break;
+            case "check":check();break;
+            case "episodes":expand(value);break;
             case "preview":preview(o.getJSONArray("ids"));break;
             case "extra":
                 for(int i=0;i<items.length();i++){
@@ -215,28 +269,27 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         selected=id;
         prefs.edit().putString("selected",id).apply();
         JSONObject source=sources.optJSONObject(id);
+        boolean provider=source!=null&&"provider".equals(source.optString("kind"));
+        stage=provider?"auth":"";reason="";warning="";accountData=new JSONObject();
         publish(source!=null,false);
         if(source==null)return;
         io.execute(()->{
             try{
+                if(token!=generation)return;
                 Map<String,String> urls=new HashMap<>();
-                JSONArray list=load(source,id,urls);
-                if(list.length()==0)throw new IOException();
-                runOnUiThread(()->{if(token==generation){items=list;streams=urls;publish(false,false);}});
-                if(source.optString("kind").equals("provider"))account(source,id);
-            }catch(Exception e){runOnUiThread(()->{if(token==generation)publish(false,true);});}
+                Xtream client=provider?new Xtream(source):null;
+                JSONArray list=provider?client.catalogue(urls,action->{
+                    if(token!=generation)throw new CancellationException();
+                    runOnUiThread(()->{if(token==generation){stage=action;publish(true,false);}});
+                }):load(source,id,urls);
+                if(list.length()==0)throw new Xtream.Failure("empty");
+                runOnUiThread(()->{
+                    if(token!=generation)return;
+                    if(client!=null){accountData=client.account;warning=client.warning;}
+                    items=list;streams=urls;publish(false,false);
+                });
+            }catch(Exception e){runOnUiThread(()->{if(token==generation){reason=Xtream.reason(e);publish(false,true);}});}
         });
-    }
-    void account(JSONObject source,String id){
-        try{
-            String url=source.getString("value").replaceAll("/+$","")+"/player_api.php?username="+android.net.Uri.encode(source.getString("user"))+"&password="+android.net.Uri.encode(source.getString("pass"));
-            HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-            c.setConnectTimeout(5000);c.setReadTimeout(5000);
-            try{
-                JSONObject info=new JSONObject(new String(limited(c.getInputStream()),"UTF-8")).getJSONObject("user_info");
-                runOnUiThread(()->js("window.account("+JSONObject.quote(id)+","+info.optLong("exp_date")+","+info.optInt("max_connections")+","+info.optInt("active_cons")+")"));
-            }finally{c.disconnect();}
-        }catch(Exception ignored){ /* Optional provider information */ }
     }
     JSONArray load(JSONObject o,String id,Map<String,String> urls)throws Exception{
         String kind=o.getString("kind"), address=o.optString("value");
@@ -244,7 +297,6 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         String body;
         if(kind.equals("file"))body=new String(read(file(id)),"UTF-8");
         else{
-            if(kind.equals("provider"))address=address.replaceAll("/+$","")+"/get.php?username="+android.net.Uri.encode(o.getString("user"))+"&password="+android.net.Uri.encode(o.getString("pass"))+"&type=m3u_plus&output=m3u8";
             base=new URL(address);
             if(kind.equals("direct"))body="#EXTINF:-1,"+o.getString("name")+"\n"+address;
             else{

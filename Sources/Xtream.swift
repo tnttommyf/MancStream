@@ -1,0 +1,216 @@
+import Foundation
+
+struct XCFailure: Error {
+    let code: String
+    init(_ code: String) { self.code = code }
+    static func reason(_ error: Error) -> String {
+        if let failure = error as? XCFailure { return failure.code }
+        switch (error as? URLError)?.code {
+        case .timedOut: return "timeout"
+        case .cannotFindHost,.dnsLookupFailed: return "dns"
+        case .notConnectedToInternet: return "offline"
+        case .appTransportSecurityRequiresSecureConnection: return "ats"
+        case .secureConnectionFailed,.serverCertificateUntrusted,.serverCertificateHasBadDate: return "tls"
+        case .cannotConnectToHost: return "connect"
+        default: return "network"
+        }
+    }
+}
+
+private final class ProviderRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession,task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,completionHandler: @escaping (URLRequest?) -> Void) {
+        let origin = task.originalRequest?.url
+        let sameHost = request.url?.host?.lowercased() == origin?.host?.lowercased()
+        let secure = origin?.scheme == "http" || request.url?.scheme == "https"
+        completionHandler(sameHost && secure ? request : nil)
+    }
+}
+
+final class Xtream {
+    typealias Row = [String:Any]
+    let source: Source
+    private let session: URLSession
+    private let root: String
+    private let login: String
+    private let path: String
+    private(set) var account = [String:Int]()
+    private(set) var warning = ""
+    private var liveExt = "m3u8"
+
+    init(_ source: Source) throws {
+        self.source = source
+        guard let url = Playlist.webURL(source.address),
+              source.allowHTTP || url.scheme == "https",url.user == nil,url.password == nil,
+              var c = URLComponents(url:url,resolvingAgainstBaseURL:false),
+              !source.username.isEmpty,!source.password.isEmpty else { throw XCFailure("address") }
+        c.query = nil; c.fragment = nil
+        var base = c.string ?? ""
+        while base.hasSuffix("/") { base.removeLast() }
+        for suffix in ["/player_api.php","/get.php"] where base.hasSuffix(suffix) { base.removeLast(suffix.count) }
+        root = base
+        let safe = CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        let user = source.username.addingPercentEncoding(withAllowedCharacters:safe) ?? ""
+        let pass = source.password.addingPercentEncoding(withAllowedCharacters:safe) ?? ""
+        login = "?username="+user+"&password="+pass
+        path = "/"+user+"/"+pass+"/"
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 45
+        config.timeoutIntervalForResource = 600
+        session = URLSession(configuration:config,delegate:ProviderRedirects(),delegateQueue:nil)
+    }
+    deinit { session.invalidateAndCancel() }
+
+    private func request(_ action:String = "") async throws -> Data {
+        try Task.checkCancellation()
+        let query = action.isEmpty ? "" : "&action="+action
+        guard let url = URL(string:root+"/player_api.php"+login+query) else { throw XCFailure("address") }
+        let (file,response) = try await session.download(from:url)
+        defer { try? FileManager.default.removeItem(at:file) }
+        guard let http = response as? HTTPURLResponse else { throw XCFailure("network") }
+        guard (200...299).contains(http.statusCode) else { throw XCFailure("http\(http.statusCode)") }
+        let data = try Data(contentsOf:file,options:.alwaysMapped)
+        guard !data.isEmpty else { throw XCFailure("empty") }
+        return data
+    }
+    static func text(_ value:Any?) -> String {
+        if let number = value as? NSNumber { return number.stringValue }
+        return (value as? String)?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+    }
+    static func valid(_ value:String) -> Bool {
+        !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) }
+    }
+    func authenticate() async throws {
+        let data = try await request()
+        guard let json = try? JSONSerialization.jsonObject(with:data) as? Row,
+              let info = json["user_info"] as? Row else { throw XCFailure("format") }
+        let status = Self.text(info["status"]).lowercased()
+        if ["expired","disabled","banned"].contains(status) { throw XCFailure(status) }
+        guard ["1","true"].contains(Self.text(info["auth"]).lowercased()),
+              status.isEmpty || status == "active" else { throw XCFailure("auth") }
+        for key in ["exp_date","max_connections","active_cons"] {
+            account[key] = Int(Self.text(info[key])) ?? 0
+        }
+        if let formats = info["allowed_output_formats"] as? [String],!formats.contains("m3u8"),formats.contains("ts") { liveExt = "ts" }
+    }
+    // Walk the mapped top-level array one object at a time. Nested arrays and
+    // quoted braces must not create spurious record boundaries.
+    static func rows(_ data:Data,_ consume:(Row)->Void) throws {
+        try data.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) in
+            var start=0,depth=0,quoted=false,escaped=false,opened=false,closed=false,separator=false
+            for i in 0..<bytes.count {
+                if i % 65536 == 0 { try Task.checkCancellation() }
+                let ch=bytes[i]
+                if quoted {
+                    if escaped { escaped=false }
+                    else if ch==92 { escaped=true }
+                    else if ch==34 { quoted=false }
+                    continue
+                }
+                if depth==0 {
+                    if ch==32 || ch==10 || ch==13 || ch==9 || (i<3 && data.starts(with:[239,187,191])) { continue }
+                    if !opened && ch==91 { opened=true; continue }
+                    guard opened && !closed else { throw XCFailure("format") }
+                    if ch==93 && (separator || start==0) { closed=true; continue }
+                    if separator && ch==44 { separator=false; continue }
+                    guard !separator && ch==123 else { throw XCFailure("format") }
+                    start=i
+                }
+                if ch==34 { quoted=true }
+                if ch==123 { depth+=1 }
+                if ch==125 {
+                    depth-=1
+                    if depth==0 {
+                        try autoreleasepool {
+                            guard let row=try? JSONSerialization.jsonObject(with:data.subdata(in:start..<(i+1))) as? Row
+                            else { throw XCFailure("format") }
+                            consume(row)
+                        }
+                        separator=true
+                    }
+                }
+            }
+            guard closed else { throw XCFailure("format") }
+        }
+    }
+    private func artwork(_ raw:Any?) -> URL? {
+        let value=Self.text(raw)
+        guard !value.isEmpty,let url=Playlist.webURL(value,base:URL(string:root+"/")),
+              source.allowHTTP || url.scheme=="https",url.user==nil,url.password==nil,
+              !url.absoluteString.contains(path),!url.absoluteString.lowercased().contains("password=")
+        else { return nil }
+        return url
+    }
+    private func channel(_ row:Row,kind:String,groups:[String:String],parent:Channel?=nil,season:String="1") -> Channel? {
+        let series = kind=="series" && parent==nil
+        let id = Self.text(row[parent != nil ? "id" : series ? "series_id" : "stream_id"])
+        guard Self.valid(id) else { return nil }
+        let type = series ? "show" : kind=="movies" ? "movie" : kind
+        var ext=Self.text(row["container_extension"])
+        if ext.range(of:"^[A-Za-z0-9]{1,10}$",options:.regularExpression)==nil { ext="mp4" }
+        if type=="live" { ext=liveExt }
+        guard let url=URL(string:series ? root+"/series-info/"+id : root+"/"+type+path+id+"."+ext) else { return nil }
+        let cat=Self.text(row["category_id"])
+        let group=parent?.group ?? groups[cat] ?? (cat.isEmpty ? "Other" : "#"+cat)
+        var meta=["xcID":"xc-"+type+"-"+id,"kind":kind]
+        var name=Self.text(row["name"])
+        var logo=artwork(row[series ? "cover" : "stream_icon"])
+        if series { meta["seriesID"]=id }
+        if let parent {
+            let number=Self.text(row["episode_num"])
+            let s=Self.text(row["season"])
+            name=parent.name+" S"+(s.isEmpty ? season : s)+"E"+(number.isEmpty ? id : number)+" "+Self.text(row["title"])
+            logo=artwork((row["info"] as? Row)?["movie_image"]) ?? parent.logo
+            meta["parentID"]=parent.id
+        }
+        for (src,dest) in [("epg_channel_id","tvg-id"),("year","year"),("releaseDate","release"),("cast","cast"),("director","director"),("plot","plot")] {
+            let value=Self.text(row[src])
+            if !value.isEmpty { meta[dest]=String(value.prefix(1500)) }
+        }
+        return Channel(name:name.isEmpty ? "#"+id : name,group:group,url:url,logo:logo,meta:meta)
+    }
+    func catalogue(progress:@escaping (String) async -> Void) async throws -> [Channel] {
+        try await authenticate()
+        var output=[Channel](), seen=Set<String>()
+        for (kind,categories,streams) in [("live","get_live_categories","get_live_streams"),("movies","get_vod_categories","get_vod_streams"),("series","get_series_categories","get_series")] {
+            var groups=[String:String]()
+            await progress(categories)
+            do {
+                let data=try await request(categories)
+                try Self.rows(data) { row in
+                    groups[Self.text(row["category_id"])]=Self.text(row["category_name"])
+                }
+            } catch { warning=categories+":"+XCFailure.reason(error) }
+            await progress(streams)
+            do {
+                let data=try await request(streams)
+                try Self.rows(data) { row in
+                    if let x=channel(row,kind:kind,groups:groups),seen.insert(x.id).inserted { output.append(x) }
+                }
+            } catch { warning=streams+":"+XCFailure.reason(error) }
+            try Task.checkCancellation()
+        }
+        guard !output.isEmpty else { throw XCFailure(warning.isEmpty ? "empty" : warning) }
+        return output
+    }
+    func episodes(_ parent:Channel) async throws -> [Channel] {
+        guard let id=parent.meta["seriesID"],Self.valid(id) else { throw XCFailure("format") }
+        let data=try await request("get_series_info&series_id="+id)
+        guard let json=try? JSONSerialization.jsonObject(with:data) as? Row else { throw XCFailure("format") }
+        var groups=json["episodes"] as? Row ?? [:]
+        if let list=json["episodes"] as? [Any] {
+            for (i,v) in list.enumerated() { groups[String(i+1)]=v }
+        }
+        var result=[Channel]()
+        for (season,values) in groups {
+            for row in values as? [Row] ?? [] {
+                if let item=channel(row,kind:"series",groups:[:],parent:parent,season:season) { result.append(item) }
+            }
+        }
+        guard !result.isEmpty else { throw XCFailure("empty") }
+        return result
+    }
+}

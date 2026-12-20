@@ -3,16 +3,6 @@ import SwiftUI
 import Security
 import UniformTypeIdentifiers
 
-struct Source: Identifiable, Codable, Equatable {
-    enum Kind: String, Codable, Hashable { case link, provider, file, direct }
-    var id = UUID()
-    var name: String
-    var kind: Kind
-    var address: String
-    var username = ""
-    var password = ""
-    var allowHTTP = false
-}
 enum Vault {
     static let service = "com.mancstream.iptv.sources"
     static func load() -> [Source] {
@@ -40,6 +30,10 @@ enum Vault {
     @Published var loading = false
     @Published var error: String?
     @Published var favorites = Set(UserDefaults.standard.stringArray(forKey:"favorites") ?? [])
+    @Published var phase = ""
+    var providerError = ""
+    var providerWarning = ""
+    var account = [String:Int]()
     private var task: Task<Void,Never>?
     private var generation = UUID()
     private var cache: [UUID:[Channel]] = [:]
@@ -130,24 +124,58 @@ enum Vault {
     }
     func open(_ source: Source, forceRefresh: Bool = false) {
         task?.cancel(); let request = UUID(); generation = request
-        if selected?.id != source.id { channels = [] }; selected = source; error = nil; loading = true
+        if selected?.id != source.id { channels = [] }
+        selected = source; error = nil; loading = true
+        phase = source.kind == .provider ? "auth" : ""
+        providerError = ""; providerWarning = ""; account = [:]
         UserDefaults.standard.set(source.id.uuidString,forKey:selectionKey)
-        if !forceRefresh, let saved = cache[source.id] {
+        if source.kind != .provider, !forceRefresh, let saved = cache[source.id] {
             cacheChannels(saved,for:source.id)
             channels = saved; loading = false
             return
         }
         task = Task {
             do {
-                let items = try await Self.fetch(source, file:localURL(source))
+                let items: [Channel]
+                if source.kind == .provider {
+                    let client = try Xtream(source)
+                    items = try await client.catalogue { stage in
+                        await MainActor.run {
+                            if self.generation == request { self.phase = stage }
+                        }
+                    }
+                    guard generation == request else { return }
+                    providerWarning = client.warning
+                    account = client.account
+                } else { items = try await Self.fetch(source,file:localURL(source)) }
                 guard !Task.isCancelled, generation == request else { return }
-                cacheChannels(items,for:source.id)
+                if source.kind != .provider { cacheChannels(items,for:source.id) }
                 channels = items; loading = false
             } catch {
                 guard !Task.isCancelled, generation == request else { return }
+                if source.kind == .provider { providerError = XCFailure.reason(error) }
                 self.error = (error as? StreamError)?.errorDescription ?? "Die Quelle konnte nicht geladen werden. Prüfe Verbindung und Zugang."
                 loading = false
             }
+        }
+    }
+    func expandSeries(_ id:String) {
+        guard let source = selected,source.kind == .provider,!loading,
+              let parent = channels.first(where: { $0.id == id }) else { return }
+        let request=generation
+        loading=true; phase="get_series_info"; error=nil; providerError=""
+        task=Task {
+            do {
+                let episodes=try await Xtream(source).episodes(parent)
+                guard generation==request else { return }
+                var existing=Set(channels.map(\.id))
+                channels.append(contentsOf:episodes.filter { existing.insert($0.id).inserted })
+            } catch {
+                guard generation==request else { return }
+                providerError=XCFailure.reason(error)
+                self.error="Episoden konnten nicht geladen werden."
+            }
+            loading=false
         }
     }
     nonisolated static func fetch(_ source: Source, file: URL) async throws -> [Channel] {
@@ -156,12 +184,7 @@ enum Vault {
         if source.kind == .file {
             data = try Data(contentsOf:file)
         } else {
-            let url: URL
-            if source.kind == .provider {
-                url = try Playlist.providerURL(server:source.address,username:source.username,password:source.password)
-            } else {
-                guard let u = Playlist.webURL(source.address) else { throw StreamError.invalidURL }; url = u
-            }
+            guard let url = Playlist.webURL(source.address) else { throw StreamError.invalidURL }
             guard source.allowHTTP || url.scheme == "https" else { throw StreamError.invalidURL }
             if source.kind == .direct { return [Channel(name:source.name,group:"Live",url:url,logo:nil)] }
             let config = URLSessionConfiguration.ephemeral
