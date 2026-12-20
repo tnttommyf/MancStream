@@ -73,10 +73,16 @@ window.progress=(id,p,d,end)=>{
   if(end)draw()
 }
 function cancel(){clearInterval(autoTimer);autoNext=null;draw()}
+function following(x){
+  if(x?.kind!=='series')return
+  const eps=episodes(x,items)
+  return eps[eps.indexOf(x)+1]
+}
+window.nextEpisode=id=>{const next=following(itemMap.get(id));if(next)play(next)}
 function play(x){
   if(autoNext)cancel()
   patch(x,{time:Date.now(),done:x.kind==='live'?false:rec(x).done});save()
-  send('play',x.id,{intro:Number(x.meta.intro)||0,recap:Number(x.meta.recap)||0,position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
+  send('play',x.id,{next:!!following(x),intro:Number(x.meta.intro)||0,recap:Number(x.meta.recap)||0,position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
 }
 function go(next,p,reset=false){
   if(page==='list'||page==='kind')send('preview','',{ids:[]})

@@ -105,12 +105,14 @@ struct PlayerScreen: View {
     @State private var started = false
     let resume: Double
     let german: Bool
+    let hasNext: Bool
     let swipe: (Int) -> Void
     let sample: (Double,Bool) -> Void
     let report: (Double,Double,Bool) -> Void
-    init(channel:Channel,resume:Double = 0,german:Bool = true,swipe:@escaping(Int)->Void = {_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(Double,Double,Bool)->Void = {_,_,_ in}) {
+    init(channel:Channel,resume:Double = 0,german:Bool = true,hasNext:Bool = false,swipe:@escaping(Int)->Void = {_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(Double,Double,Bool)->Void = {_,_,_ in}) {
         self.resume = resume
         self.german = german
+        self.hasNext = hasNext
         self.swipe = swipe
         self.sample = sample
         self.report = report
@@ -160,6 +162,11 @@ struct PlayerScreen: View {
             if !locked {
                 Button("−10s") { seek(-10) }
                 Button("+10s") { seek(10) }
+                if hasNext {
+                    Button { savePosition(); session.close(); dismiss(); swipe(0) } label: {
+                        Image(systemName:"forward.end.fill")
+                    }
+                }
                 Spacer()
                 Menu {
                     ForEach([0.5,0.75,1,1.25,1.5,1.75,2],id: \.self) { rate in

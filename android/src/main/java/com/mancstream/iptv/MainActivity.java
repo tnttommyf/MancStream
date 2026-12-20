@@ -22,7 +22,7 @@ import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.*;
 
-public class MainActivity extends Activity {
+public class MainActivity extends androidx.fragment.app.FragmentActivity {
     WebView web;
     FrameLayout root;
     SharedPreferences prefs;
@@ -34,6 +34,8 @@ public class MainActivity extends Activity {
     Handler handler=new Handler(Looper.getMainLooper());
     int generation;
     ExoPlayer player;
+    android.media.audiofx.LoudnessEnhancer booster;
+    boolean mini;
     FrameLayout video;
     String current;
     final Runnable sleep=()->stopVideo(false);
@@ -338,16 +340,70 @@ public class MainActivity extends Activity {
         detector.setIsLongpressEnabled(false);
         view.setOnTouchListener((v,e)->detector.onTouchEvent(e));
     }
+    com.google.android.gms.cast.framework.SessionManager castManager;
+    boolean castRequested;
+    final com.google.android.gms.cast.framework.SessionManagerListener<com.google.android.gms.cast.framework.CastSession> castListener =
+        new com.google.android.gms.cast.framework.SessionManagerListener<com.google.android.gms.cast.framework.CastSession>(){
+            public void onSessionStarted(com.google.android.gms.cast.framework.CastSession session,String id){castVideo(session);}
+            public void onSessionResumed(com.google.android.gms.cast.framework.CastSession session,boolean suspended){castVideo(session);}
+            public void onSessionStarting(com.google.android.gms.cast.framework.CastSession s){}
+            public void onSessionStartFailed(com.google.android.gms.cast.framework.CastSession s,int error){}
+            public void onSessionEnding(com.google.android.gms.cast.framework.CastSession s){}
+            public void onSessionEnded(com.google.android.gms.cast.framework.CastSession s,int error){}
+            public void onSessionResuming(com.google.android.gms.cast.framework.CastSession s,String id){}
+            public void onSessionResumeFailed(com.google.android.gms.cast.framework.CastSession s,int error){}
+            public void onSessionSuspended(com.google.android.gms.cast.framework.CastSession s,int error){}
+        };
+    void castVideo(com.google.android.gms.cast.framework.CastSession session){
+        if(!castRequested||player==null||session.getRemoteMediaClient()==null)return;
+        castRequested=false;
+        String url=streams.get(current);
+        if(url==null)return;
+        com.google.android.gms.cast.MediaInfo info=new com.google.android.gms.cast.MediaInfo.Builder(url)
+            .setContentType(url.contains(".m3u8")?"application/x-mpegURL":"video/mp4")
+            .setStreamType(player.isCurrentMediaItemLive()?com.google.android.gms.cast.MediaInfo.STREAM_TYPE_LIVE:com.google.android.gms.cast.MediaInfo.STREAM_TYPE_BUFFERED)
+            .build();
+        session.getRemoteMediaClient().load(new com.google.android.gms.cast.MediaLoadRequestData.Builder()
+            .setMediaInfo(info).setCurrentTime(player.getCurrentPosition()).setAutoplay(true).build());
+        player.pause();
+    }
+    void requestCast(boolean de){
+        new AlertDialog.Builder(this).setTitle("Google Cast")
+            .setMessage(de?"Die vollständige Stream-Adresse kann Zugangsdaten enthalten. Nur an vertrauenswürdige Geräte senden.":"The full stream URL may contain credentials. Send only to trusted devices.")
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(android.R.string.ok,(d,i)->{
+                try{
+                    if(castManager==null){
+                        castManager=com.google.android.gms.cast.framework.CastContext.getSharedInstance(this).getSessionManager();
+                        castManager.addSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);
+                    }
+                    castRequested=true;
+                    if(castManager.getCurrentCastSession()!=null&&castManager.getCurrentCastSession().isConnected()){
+                        castVideo(castManager.getCurrentCastSession());return;
+                    }
+                    androidx.mediarouter.app.MediaRouteButton route=new androidx.mediarouter.app.MediaRouteButton(this);
+                    video.addView(route,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT));
+                    com.google.android.gms.cast.framework.CastButtonFactory.setUpMediaRouteButton(this,route);
+                    route.showDialog();
+                }catch(RuntimeException e){
+                    castRequested=false;
+                    Toast.makeText(this,de?"Cast nicht verfügbar":"Cast unavailable",Toast.LENGTH_SHORT).show();
+                }
+            }).show();
+    }
     void play(String id,long seconds,boolean de,JSONObject opts){
         clearPreview();
         stopVideo(false);
         current=id;
+        mini=false;
+        try{startForegroundService(new Intent(this,AudioService.class));}catch(IllegalStateException ignored){}
         video=new FrameLayout(this);
         root.addView(video);
         video.setBackgroundColor(0xff000000);
         PlayerView view=new PlayerView(this);
         video.addView(view);
         player=new ExoPlayer.Builder(this).build();
+        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true);
         view.setPlayer(player);
         gestures(view);
         view.setShowSubtitleButton(true);
@@ -366,6 +422,22 @@ public class MainActivity extends Activity {
                 Button lock=new Button(this);
                 lock.setText("🔓");lock.setBackgroundColor(0x11000000);lock.setGravity(Gravity.TOP|Gravity.RIGHT);
                 video.addView(lock);lock.setOnClickListener(v2->video.removeView(lock));return true;});
+            if(opts.optBoolean("next"))popup.getMenu().add(de?"Nächste Folge":"Next episode").setOnMenuItemClickListener(m->{
+                stopVideo(false);js("window.nextEpisode("+JSONObject.quote(id)+")");return true;});
+            popup.getMenu().add("Mini").setOnMenuItemClickListener(m->{
+                mini=!mini;
+                int width=mini?(int)(root.getWidth()*.72):-1;
+                video.setLayoutParams(new FrameLayout.LayoutParams(width,mini?width*9/16:-1,Gravity.TOP|Gravity.RIGHT));return true;});
+            popup.getMenu().add("Volume +3 dB").setOnMenuItemClickListener(m->{
+                try{
+                    if(booster==null&&player.getAudioSessionId()>0){
+                        booster=new android.media.audiofx.LoudnessEnhancer(player.getAudioSessionId());
+                        booster.setTargetGain(300);
+                    }
+                    if(booster!=null)booster.setEnabled(!booster.getEnabled());
+                }catch(RuntimeException e){Toast.makeText(this,de?"Nicht unterstützt":"Not supported",Toast.LENGTH_SHORT).show();}
+                return true;});
+            popup.getMenu().add("Google Cast").setOnMenuItemClickListener(m->{requestCast(de);return true;});
             popup.getMenu().add("PiP").setOnMenuItemClickListener(m->{pip();return true;});
             popup.getMenu().add(de?"Schliessen":"Close").setOnMenuItemClickListener(m->{stopVideo(false);return true;});
             popup.show();
@@ -395,7 +467,9 @@ public class MainActivity extends Activity {
     }
     void stopVideo(boolean end){
         handler.removeCallbacks(tick);handler.removeCallbacks(sleep);
-        if(player!=null){report(end);player.release();player=null;root.removeView(video);}
+        castRequested=false;
+        if(booster!=null){booster.release();booster=null;}
+        if(player!=null){stopService(new Intent(this,AudioService.class));report(end);player.release();player=null;root.removeView(video);}
     }
     void pip(){
         if(player!=null&&getPackageManager().hasSystemFeature("android.software.picture_in_picture"))
@@ -403,5 +477,5 @@ public class MainActivity extends Activity {
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
     @Override public void onBackPressed(){if(player!=null)stopVideo(false);else js("window.backPage()");}
-    @Override protected void onDestroy(){clearPreview();stopVideo(false);generation++;io.shutdownNow();web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();web.destroy();super.onDestroy();}
 }

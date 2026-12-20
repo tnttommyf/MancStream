@@ -10,6 +10,8 @@ struct Shell: View {
     @State private var importing = false
     @State private var previews: [Channel] = []
     @State private var playing: Channel?
+    @State private var detent: PresentationDetent = .large
+    @State private var hasNext = false
     @State private var resume = 0.0
     @State private var german = false
     @State private var classic = false
@@ -63,10 +65,12 @@ struct Shell: View {
                     .replacingOccurrences(of:"{duration}",with:String(command["duration"] as? Int ?? 0))
                 guard let url = Playlist.webURL(expanded),url.scheme == "https" else { return }
                 german = command["de"] as? Bool ?? false
-                previews = []; resume = 0
+                previews = []; resume = 0; hasNext = false
                 playing = Channel(name:original.name,group:original.group,url:url,logo:nil)
             case "play":
+                detent = .large
                 previews = []
+                hasNext = command["next"] as? Bool ?? false
                 resume = command["position"] as? Double ?? 0
                 german = command["de"] as? Bool ?? false
                 playing = store.channels.first { $0.id == value }
@@ -86,16 +90,20 @@ struct Shell: View {
                   size <= 50000000,let xml = try? String(contentsOf:file,encoding:.utf8) else { return }
             web.callAsyncJavaScript("window.importGuide(xml)",arguments:["xml":xml],in:nil,in:.page,completionHandler:nil)
         }
-        .fullScreenCover(item:$playing) { item in
-            PlayerScreen(channel:item,resume:resume,german:german,swipe:{ delta in
+        .sheet(item:$playing) { item in
+            PlayerScreen(channel:item,resume:resume,german:german,hasNext:hasNext,swipe:{ delta in
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
-                    web.callAsyncJavaScript("window.swipe(id,delta)",arguments:["id":item.id,"delta":delta],in:nil,in:.page,completionHandler:nil)
+                    web.callAsyncJavaScript(delta == 0 ? "window.nextEpisode(id)" : "window.swipe(id,delta)",arguments:["id":item.id,"delta":delta],in:nil,in:.page,completionHandler:nil)
                 }
             },sample:{ p,running in
                 web.callAsyncJavaScript("window.sample(p,running)",arguments:["p":p,"running":running],in:nil,in:.page,completionHandler:nil)
             }) { position,duration,ended in
                 web.callAsyncJavaScript("window.progress(id,p,d,end)",arguments:["id":item.id,"p":position,"d":duration,"end":ended],in:nil,in:.page,completionHandler:nil)
             }
+            .presentationDetents([.fraction(0.45),.large],selection:$detent)
+            .presentationBackgroundInteraction(.enabled(upThrough:.fraction(0.45)))
+            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled()
         }
         .sheet(isPresented:$classic) { MainView().environmentObject(store) }
     }

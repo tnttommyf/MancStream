@@ -11,6 +11,8 @@ android {
     sourceSets.main.assets.srcDirs = ['../Web']
 }
 dependencies {
+    implementation 'com.google.android.gms:play-services-cast-framework:22.0.0'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.media3:media3-exoplayer:1.6.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
     implementation 'androidx.media3:media3-ui:1.6.1'
