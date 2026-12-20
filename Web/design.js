@@ -15,7 +15,7 @@ const banners=[
   '13 Diamond Love.jpg','14 Boxing Edition.jpg','15 Galaxy Edition.jpg',
   '16 Dark Horror.jpg','17 Hollywood Premiere.jpg','18 Metallic Luxury.jpg'
 ]
-const pendingSlots=new Set([13,15,16,17,18])
+const pendingSlots=new Set([18])
 const matches=[0,5,6,2,10,8,11,3,6,10,4,5,5,8,7,9,2,1]
 function pendingCard(file){
   return '<button class="pending" disabled><strong>'+file.slice(0,2)+'</strong><span>'+file.slice(3,-4)+'</span><small>'+t('Artwork pending','Grafik folgt')+'</small></button>'
