@@ -10,7 +10,7 @@ private let panel = Color(red:0.085,green:0.12,blue:0.18)
 @main struct MancStreamApp: App {
     @StateObject private var store = LibraryStore()
     var body: some Scene {
-        WindowGroup { MainView().environmentObject(store).preferredColorScheme(.dark).tint(aqua) }
+        WindowGroup { Shell().environmentObject(store).preferredColorScheme(.dark).tint(aqua) }
     }
 }
 

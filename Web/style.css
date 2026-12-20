@@ -1,0 +1,31 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--accent:#e5af9c;--base:#081426}
+body{margin:0;font:15px system-ui;color:#edf2fa;background:radial-gradient(ellipse at top,var(--base),#040912 88%) fixed}
+main{padding:14px 16px 98px;max-width:1150px;margin:auto}
+header,section,nav,.line{display:flex;align-items:center;gap:8px}
+header{justify-content:space-between;margin-bottom:12px}
+h1{font-size:27px}h2{font-size:18px;margin:21px 0 11px}small,p{color:#aebdd2}
+button,input,select{font:inherit;border:1px solid #ffffff22;background:#ffffff0b;border-radius:12px;color:inherit;padding:11px;min-height:44px;min-width:0}
+button{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+button:active{transform:translateY(2px)}
+input,select,.wide{width:100%;margin:4px 0}option{background:#101b30}
+nav{position:fixed;bottom:0;background:#081121fa;width:100%;border-top:1px solid #ffffff20;padding:7px 4px;gap:0}
+nav button{flex:1;font-size:12px;padding:4px 0}
+nav button,b{color:var(--accent)}
+nav button,.link,.tile{border:0;background:none}
+nav button:not(.on){color:#abb8ca}
+i{display:block;font:23px system-ui}
+.hero{background:linear-gradient(112deg,#030710aa,transparent),repeating-linear-gradient(130deg,#ffffff06 0 1px,transparent 1px 4px),radial-gradient(ellipse at var(--x) var(--y),var(--glow),var(--base) 55%,#010311);border-radius:20px;box-shadow:inset 0 1px #ffffff59;padding:28px 18px;font-size:clamp(28px,7vw,50px);font-weight:250;letter-spacing:-1px;margin:8px 0 14px}
+.metal{flex:1;background:repeating-linear-gradient(4deg,#fff1 0 1px,transparent 1px 3px),linear-gradient(165deg,#fbfcff,#acb7c8 42%,#727e91 48%,#c9d1dc 80%,var(--accent));color:#081324;box-shadow:inset 0 2px 2px white,inset 0 -3px 4px #0007,0 5px 10px #0008;font-weight:750}
+section{margin:16px 0}
+.row{display:flex;overflow:auto;gap:10px;scrollbar-width:none;align-items:flex-start}
+.tile{flex:none;padding:0;width:112px;text-align:left;font-size:13px}
+.cover{height:153px;display:grid;place-items:center;overflow:hidden;border-radius:12px;background:linear-gradient(135deg,#ffffff21,#ffffff06);margin-bottom:6px;color:var(--accent);font-size:30px}
+.cover img{width:100%;height:100%;object-fit:contain;min-height:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:14px;align-items:start}
+.grid .tile{width:100%}
+.on,.link{color:var(--accent)}
+.link{margin-left:auto;font-size:13px}
+.line h2{flex:1}
+progress{width:100%;accent-color:var(--accent)}
+.detail{max-height:34vh;max-width:100%;display:block;margin:auto;border-radius:15px}

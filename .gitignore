@@ -1,0 +1,8 @@
+.gradle/
+build/
+*.xcodeproj/
+Info.plist
+local.properties
+node_modules/
+*.ipa
+*.apk

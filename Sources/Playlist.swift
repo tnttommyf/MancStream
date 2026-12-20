@@ -6,6 +6,7 @@ struct Channel: Identifiable, Hashable {
     let group: String
     let url: URL
     let logo: URL?
+    var meta: [String:String] = [:]
     var id: String { SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() }
     var category: Category {
         let g = group.lowercased()
@@ -48,6 +49,7 @@ struct Playlist {
             return [Channel(name: "HLS-Stream", group: "Live", url: base, logo: nil)]
         }
         var result: [Channel] = [], name: String?, group = "Weitere Sender", logo: URL?
+        var meta = [String:String]()
         var seen = Set<URL>()
         for raw in clean.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,14 +64,16 @@ struct Playlist {
                 name = comma.map { String(line[line.index(after: $0)...]).trimmingCharacters(in: .whitespaces) }
                 if name?.isEmpty != false { name = attribute("tvg-name", in: metadata) }
                 group = attribute("group-title", in: metadata) ?? "Weitere Sender"
+                meta = [:]
+                for key in ["cast","director","year","plot","release","tvg-id","trailer","intro","recap"] { meta[key] = attribute(key,in:metadata) }
                 logo = attribute("tvg-logo", in: metadata).flatMap { webURL($0, base: base) }
             } else if line.hasPrefix("#EXTGRP:") {
                 group = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
             } else if !line.isEmpty && !line.hasPrefix("#"), let url = webURL(line, base: base) {
                 if seen.insert(url).inserted {
-                    result.append(Channel(name: name ?? "Stream \(result.count + 1)", group: group.isEmpty ? "Weitere Sender" : group, url: url, logo: logo))
+                    result.append(Channel(name: name ?? "Stream \(result.count + 1)", group: group.isEmpty ? "Weitere Sender" : group, url: url, logo: logo, meta: meta))
                 }
-                name = nil; group = "Weitere Sender"; logo = nil
+                meta = [:]; name = nil; group = "Weitere Sender"; logo = nil
             }
         }
         guard !result.isEmpty else { throw StreamError.invalidPlaylist }

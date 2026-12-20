@@ -104,7 +104,7 @@ enum Vault {
     }
     func open(_ source: Source, forceRefresh: Bool = false) {
         task?.cancel(); let request = UUID(); generation = request
-        selected = source; channels = []; error = nil; loading = true
+        if selected?.id != source.id { channels = [] }; selected = source; error = nil; loading = true
         UserDefaults.standard.set(source.id.uuidString,forKey:selectionKey)
         if !forceRefresh, let saved = cache[source.id] {
             cacheChannels(saved,for:source.id)

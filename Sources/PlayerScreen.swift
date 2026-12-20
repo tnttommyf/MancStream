@@ -101,7 +101,13 @@ struct PlayerScreen: View {
     @State private var failed = false
     @State private var ready = false
     @State private var started = false
-    init(channel:Channel) {
+    let resume: Double
+    let german: Bool
+    let report: (Double,Double,Bool) -> Void
+    init(channel:Channel,resume:Double = 0,german:Bool = true,report:@escaping(Double,Double,Bool)->Void = {_,_,_ in}) {
+        self.resume = resume
+        self.german = german
+        self.report = report
         self.channel = channel
         _session = StateObject(wrappedValue:PlaybackSession(url:channel.url))
     }
@@ -117,6 +123,20 @@ struct PlayerScreen: View {
                 ShareLink(item:channel.name) { Image(systemName:"square.and.arrow.up").font(.title3) }.accessibilityLabel("Sendernamen teilen")
             }.padding()
             NativeVideoPlayer(player:session.player).aspectRatio(16/9,contentMode:.fit)
+            HStack {
+                ForEach([-10,10],id: \.self) { delta in
+                    Button(delta < 0 ? "−10s" : "+10s") {
+                        session.player.seek(to:CMTime(seconds:max(0,session.player.currentTime().seconds+Double(delta)),preferredTimescale:600))
+                        UIImpactFeedbackGenerator(style:.light).impactOccurred()
+                    }
+                }
+                Spacer()
+                Menu {
+                    ForEach([0.5,0.75,1,1.25,1.5,1.75,2],id: \.self) { rate in
+                        Button(String(rate)+"×") { session.player.defaultRate = Float(rate); session.player.rate = Float(rate) }
+                    }
+                } label: { Image(systemName:"gearshape") }
+            }
             if session.expired {
                 VStack(spacing:10) {
                     Image(systemName:"moon.zzz.fill").font(.title).foregroundStyle(playerAccent)
@@ -167,11 +187,24 @@ struct PlayerScreen: View {
             }.disabled(session.expired)
             Spacer(minLength:0)
         }.padding(.horizontal,16).background(Color.black.ignoresSafeArea())
-        .onAppear { if !started { started=true; session.play() } }
+        .onAppear { if !started { started=true
+            if resume > 0 { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
+            session.play() } }
         // Do not pause on backgrounding: PiP must continue while Telegram is open.
         .onChange(of:scenePhase) { _,_ in session.checkDeadline() }
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemFailedToPlayToEndTime)) { note in
             if let item=note.object as? AVPlayerItem, item === session.player.currentItem { failed=true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime)) { note in
+            if let item = note.object as? AVPlayerItem, item === session.player.currentItem {
+                report(0,0,true)
+                dismiss()
+            }
+        }
+        .onReceive(Timer.publish(every:5,on:.main,in:.common).autoconnect()) { _ in
+            let p = session.player.currentTime().seconds
+            let d = session.player.currentItem?.duration.seconds ?? 0
+            if session.player.rate > 0 && p.isFinite { report(p,d.isFinite ? d : 0,false) }
         }
         .task {
             while !Task.isCancelled {
