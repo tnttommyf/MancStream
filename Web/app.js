@@ -1,0 +1,236 @@
+'use strict'
+const main=document.querySelector('main'),nav=document.querySelector('nav')
+const ios=!!window.webkit?.messageHandlers?.native
+function send(op,value='',extra={}){
+  const data={op,value,...extra}
+  if(ios)window.webkit.messageHandlers.native.postMessage(data)
+  else window.Native?.post(JSON.stringify(data))
+}
+let state={},lib={sources:[],items:[]},items=[],book={},page='Home',param,stack=[],actions=[],filter='',limit=60
+let autoTimer,autoNext,seconds,updated=Date.now()
+const t=(en,de)=>state.de?de:en
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const colours=['#e5af9c','#c3d4ea','#e4c170','#80d7bd','#96acf9','#e49fc2','#77cbe9','#bc9ef4','#de867f','#bbc48b','#efac76','#a2e8ef','#d6d4da','#b0a7ee']
+const bases=['#0a1a31','#263242','#30261b','#072e32','#132853','#361b32','#103345','#28194a','#381720','#1f3025','#402519','#133439','#292b36','#191e44']
+const tabs=()=>['Home',t('Watchlist','Merkliste'),t('Suggestions','Vorschläge'),t('Settings','Einstellungen')]
+const kinds=()=>({movies:t('Movies','Filme'),series:t('Series','Serien'),live:'Live TV'})
+const settings=()=>['Playlists',t('Colours & Design','Farben & Design'),t('Language','Sprache'),'Player','Live TV','Watch Together',t('Notifications','Mitteilungen'),t('Personalisation','Personalisierung'),t('Watch Statistics','Sehstatistik'),t('Storage & Backup','Speicher & Backup'),t('About','Über')]
+function save(){send('save',JSON.stringify(state))}
+function set(key,v){state[key]=v;save();draw()}
+function rec(x){return book.records[x.id]||{}}
+function patch(x,v){book.records[x.id]={...rec(x),...v}}
+function fav(x){return rec(x).fav??x.fav}
+function watched(x){return !!rec(x).done}
+function historyOf(xs){return xs.filter(x=>rec(x).time).sort((a,b)=>rec(b).time-rec(a).time)}
+function recent(xs){return [...xs].sort((a,b)=>(rec(b).added||0)-(rec(a).added||0)||String(b.meta.release||b.meta.year||'').localeCompare(a.meta.release||a.meta.year||''))}
+function suggested(xs,seed){
+  const groups=new Set(historyOf(items).slice(0,20).map(x=>x.group))
+  return xs.filter(x=>!watched(x)&&x!==seed&&(!seed||x.group===seed.group))
+    .sort((a,b)=>Number(groups.has(b.group))-Number(groups.has(a.group)))
+}
+window.boot=data=>{
+  state=JSON.parse(data)
+  state.books||={}
+  state.notes||=[]
+}
+window.library=data=>{
+  lib=data
+  items=indexItems(lib.items)
+  book=state.books[lib.selected]??={records:{}}
+  if(!lib.loading&&!lib.error&&items.length){
+    updated=Date.now()
+    const old=new Set(book.ids||[])
+    const fresh=items.filter(x=>!old.has(x.id))
+    if(old.size){
+      const now=Date.now()
+      for(const x of fresh)patch(x,{added:now})
+      if(fresh.length&&state.notify!==false)state.notes.unshift({n:fresh.length,time:now})
+    }
+    book.ids=items.map(x=>x.id)
+    save()
+  }
+  if(page!=='settings'||param!==0||!document.activeElement?.matches('input'))draw()
+}
+window.progress=(id,p,d,end)=>{
+  const x=items.find(a=>a.id===id)
+  if(!x)return
+  const r=rec(x)
+  patch(x,{position:x.kind==='live'||end?0:p,duration:d,time:Date.now(),done:end||r.done,seconds:(r.seconds||0)+Math.min(5,Math.max(0,(Date.now()-(r.time||Date.now()))/1000))})
+  save()
+  if(end&&x.kind==='series'&&state.autoplay!==false){
+    const eps=episodes(x,items)
+    autoNext=eps[eps.indexOf(x)+1]
+    if(autoNext){
+      clearInterval(autoTimer);seconds=5
+      autoTimer=setInterval(()=>{if(--seconds===0){const next=autoNext;cancel();play(next)}else draw()},1000)
+    }
+  }
+  if(end)draw()
+}
+function cancel(){clearInterval(autoTimer);autoNext=null;draw()}
+function play(x){
+  if(autoNext)cancel()
+  patch(x,{time:Date.now()});save()
+  send('play',x.id,{position:Math.floor(rec(x).position||0),de:!!state.de})
+}
+function go(next,p,reset=false){
+  if(reset)stack=[]
+  else stack.push([page,param,filter,limit,scrollY])
+  page=next;param=p;filter='';limit=60;draw();scrollTo(0,0)
+}
+window.backPage=()=>{
+  const [a,b,c,d,y]=stack.pop()||['Home',null,'',60,0]
+  page=a;param=b;filter=c;limit=d;draw();scrollTo(0,y)
+}
+function button(label,fn,cls=''){return '<button class="'+cls+'" data-action="'+(actions.push(fn)-1)+'">'+label+'</button>'}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button')
+  if(b)actions[b.dataset.action]?.()
+})
+function image(x,cls=''){return /^https:\/\//i.test(x.logo)?'<img loading="lazy" referrerpolicy="no-referrer" class="'+cls+'" src="'+esc(x.logo)+'" alt="">':'▷'}
+function tile(x){
+  const r=rec(x)
+  return button('<div class="cover">'+image(x)+'</div>'+(r.done?'✅ ':'')+(fav(x)?'★ ':'')+esc(x.name)+(r.position&&r.duration?'<progress value="'+r.position+'" max="'+r.duration+'"></progress>':''),()=>go('detail',x.id),'tile')
+}
+function grid(xs){
+  return '<div class="grid">'+xs.slice(0,limit).map(tile).join('')+'</div>'+(xs.length>limit?button(t('More','Mehr'),()=>{limit+=60;draw()},'wide'):'')+(!xs.length?'<p>'+t('No entries','Keine Einträge')+'</p>':'')
+}
+function shelf(title,xs,category=false){
+  if(!xs.length)return ''
+  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>go('list',{title,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+xs.slice(0,16).map(tile).join('')+'</div>'
+}
+function picker(){
+  return '<div class="line">'+(lib.sources.length?'<select id="playlist">'+lib.sources.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===lib.selected?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>'+button('↻',()=>send('update',lib.selected)):button(t('Add playlist','Playlist hinzufügen'),()=>go('settings',0),'wide metal'))+button('＋',()=>go('settings',0))+'</div>'
+}
+function home(){
+  const m=recent(items.filter(x=>x.kind==='movies')),s=recent(items.filter(x=>x.kind==='series')),l=items.filter(x=>x.kind==='live')
+  const h=historyOf(items),last=h.find(x=>x.kind!=='live')
+  return '<div class="hero"><b>◈</b> Manc<b>Stream</b></div>'+button('⌕ '+t('Search','Suche'),()=>go('search'),'wide')+picker()+
+    shelf(t('Continue Watching','Weiterschauen'),h.filter(x=>rec(x).position&&!watched(x)))+
+    '<section>'+Object.entries(kinds()).map(([k,name],i)=>button('<i>'+['▶','▤','▣'][i]+'</i>'+name,()=>go('kind',k),'metal')).join('')+'</section>'+
+    shelf(t('New Movies','Neue Filme'),m)+shelf(t('New Series','Neue Serien'),unique(s,x=>x.show))+
+    shelf(t('New Episodes','Neue Folgen'),s)+
+    (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),suggested([...m,...s]))+(last?shelf(t('Because You Watched','Weil du das gesehen hast')+' · '+last.name,suggested(items,last)):''))+
+    shelf(t('Recently Watched Channels','Zuletzt gesehene Sender'),historyOf(l))+shelf(t('Favourite Channels','Lieblingssender'),l.filter(fav))+shelf(t('History','Verlauf'),h)
+}
+function search(xs){
+  return '<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(xs.filter(x=>match(x,filter)))
+}
+function catalogue(){
+  const xs=items.filter(x=>x.kind===param)
+  const opts=[t('All','Alle'),param==='live'?t('Favourite Channels','Lieblingssender'):tabs()[1]]
+  if(param!=='live')opts.push(t('New','Neu'),t('History','Verlauf'))
+  let html='<h1>'+kinds()[param]+'</h1><div class="row">'+opts.map((a,i)=>button(a,()=>{filter=i;draw()},i===Number(filter)?'on':'')).join('')+'</div>'
+  if(filter)return html+grid([[],xs.filter(fav),recent(xs),historyOf(xs)][filter])
+  const groups=new Map()
+  for(const x of xs){if(!groups.has(x.group))groups.set(x.group,[]);groups.get(x.group).push(x)}
+  return html+[...groups].slice(0,limit).map(([name,list])=>shelf(name,list,true)).join('')+
+    (groups.size>limit?button(t('More','Mehr'),()=>{limit+=60;draw()}):'')
+}
+function detail(){
+  const x=items.find(a=>a.id===param)
+  if(!x)return home()
+  const m=x.meta
+  let html=image(x,'detail')+'<h1>'+esc(x.name)+'</h1><b>'+esc([x.group,m.year,m.release].filter(Boolean).join(' · '))+'</b><p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>'+
+    button('▶ '+(rec(x).position?t('Resume','Fortsetzen'):t('Play','Abspielen')),()=>play(x),'wide metal')+
+    button((fav(x)?'★ ':'☆ ')+(x.kind==='live'?t('Favourite','Favorit'):tabs()[1]),()=>{patch(x,{fav:!fav(x)});save();draw()})
+  if(x.kind!=='live')html+=button(watched(x)?'✅ '+t('Watched','Gesehen'):t('Unwatched','Ungesehen'),()=>{patch(x,{done:!watched(x),position:0});save();draw()})
+  if(x.kind==='series'){
+    const eps=episodes(x,items)
+    for(const n of new Set(eps.map(e=>e.season))){
+      const season=eps.filter(e=>e.season===n),count=season.filter(watched).length
+      html+=shelf(t('Season ','Staffel ')+n+' · '+count+'/'+season.length,season)+
+        '<progress value="'+count+'" max="'+season.length+'"></progress>'+
+        button(count===season.length?t('Mark unwatched','Als ungesehen markieren'):t('Mark all watched','Alle als gesehen markieren'),()=>{
+          season.forEach(e=>patch(e,{done:count!==season.length,position:0}));save();draw()
+        })
+    }
+  }
+  return html+shelf(t('Similar titles','Ähnliche Titel'),suggested(items.filter(a=>a.kind===x.kind),x))
+}
+const value=id=>document.getElementById(id)?.value||''
+function playlists(){
+  return picker()+lib.sources.map(s=>'<div class="line"><strong>'+esc(s.name)+'</strong>'+button(t('Delete','Löschen'),()=>go('delete',s),'link')+'</div>').join('')+
+    '<h2>'+t('Refresh on launch and every','Beim Start und alle')+'</h2><select id="interval">'+[3,6,12,24,48,62].map(n=>'<option '+((state.hours||24)==n?'selected':'')+' value="'+n+'">'+n+' h</option>').join('')+'</select>'+
+    (lib.selected?'<h2>'+t('Expiry','Ablaufdatum')+'</h2><input id="expiry" type="date" value="'+esc(book.expiry)+'">'+(book.expiry?remaining(book.expiry)+t(' days',' Tage'):'')+button(t('Check connection','Verbindung prüfen'),()=>send('update',lib.selected),'wide'):'')+
+    '<h2>'+t('Add playlist','Playlist hinzufügen')+'</h2><select id="kind"><option value="link">M3U / M3U8</option><option value="provider">Xtream Codes</option><option value="direct">Direct</option></select>'+
+    '<input id="name" placeholder="Name"><input id="address" type="url" autocomplete="off" placeholder="https://"><div id="auth" hidden><input id="user" placeholder="'+t('Username','Benutzername')+'"><input id="pass" type="password" placeholder="'+t('Password','Passwort')+'"></div><p id="validation"></p>'+
+    button(t('Save','Speichern'),()=>{
+      const kind=value('kind'),name=value('name').trim(),user=value('user'),pass=value('pass'),url=value('address').trim()
+      if(!name||!/^https:\/\/[^/\s]+/i.test(url)||kind==='provider'&&(!user||!pass)){
+        document.querySelector('#validation').textContent=t('Check name, HTTPS URL and credentials','Name, HTTPS-Adresse und Zugangsdaten prüfen');return
+      }
+      send('add',url,{name,kind,user,pass});go('Home',null,true)
+    },'wide metal')+button(t('Import file','Datei importieren'),()=>send('file'),'wide')
+}
+function toggle(label,key){return button(label+' · '+(state[key]===false?t('Off','Aus'):t('On','An')),()=>set(key,state[key]===false),'wide')}
+function settingsPanel(){
+  switch(param){
+    case 0:return playlists()
+    case 1:return '<div class="grid">'+colours.map((c,i)=>button('<b style="color:'+c+'">◆ '+(i+1)+'</b>',()=>set('theme',i),i===(state.theme||0)?'on':'')).join('')+'</div>'+toggle(t('Match colours to design','Farben an Design anpassen'),'match')+'<h2>Banner</h2><div class="grid">'+Array.from({length:18},(_,i)=>button('<div style="background:linear-gradient('+(15+i*19)+'deg,'+bases[i%14]+','+colours[i%14]+');padding:20px">'+(i+1)+'</div>',()=>{state.banner=i;if(state.match!==false)state.theme=i%14;set('banner',i)},i===(state.banner||0)?'on':'')).join('')+'</div>'
+    case 2:return button('English (UK)',()=>set('de',false),'wide')+button('Deutsch',()=>set('de',true),'wide')
+    case 3:return toggle(t('Autoplay next episode','Nächste Folge automatisch starten'),'autoplay')
+    case 4:return button(t('Favourite Channels','Lieblingssender'),()=>{go('kind','live');filter=1;draw()},'wide')
+    case 6:return toggle(t('New content','Neue Inhalte'),'notify')+button(t('Notification centre','Mitteilungen'),()=>go('notes'),'wide')
+    case 7:return toggle(t('Recommendations','Empfehlungen'),'personal')
+    case 8:return '<h2>'+Math.floor(Object.values(book.records).reduce((s,r)=>s+(r.seconds||0),0)/60)+' min</h2>'+items.filter(watched).length+' '+t('watched','gesehen')
+    case 9:return button(t('Clear cache','Cache leeren'),()=>send('clear'),'wide')
+    case 10:return '<p>MancStream V2 · '+t('Use only sources you are authorised to access.','Nur berechtigte Quellen verwenden.')+'</p>'+(ios?button('Classic iOS',()=>send('classic')):'')
+    default:return '<p>'+t('Server configuration required','Serverkonfiguration erforderlich')+'</p>'
+  }
+}
+function content(){
+  switch(page){
+    case 'Home':return home()
+    case 'settings':return '<h1>'+settings()[param]+'</h1>'+settingsPanel()
+    case 'menu':return '<h1>'+tabs()[3]+'</h1>'+settings().map((s,i)=>button(s+' ›',()=>go('settings',i),'wide')).join('')
+    case 'kind':return catalogue()
+    case 'search':return search(items)
+    case 'list':{
+      const ids=new Set(param.ids)
+      return '<h1>'+esc(param.title)+'</h1>'+search(items.filter(x=>ids.has(x.id)))
+    }
+    case 'detail':return detail()
+    case 'watch':return '<h1>'+tabs()[1]+'</h1>'+grid(items.filter(fav))
+    case 'suggest':return '<h1>'+tabs()[2]+'</h1>'+shelf(t('Release Calendar','Veröffentlichungskalender'),items.filter(x=>x.meta.release).sort((a,b)=>a.meta.release.localeCompare(b.meta.release)))+grid(suggested(items))
+    case 'delete':return '<h1>'+esc(param.name)+'</h1>'+button(t('Confirm deletion','Löschen bestätigen'),()=>{send('delete',param.id);go('Home',null,true)})
+    case 'notes':return button(t('Mark all as read','Alle als gelesen markieren'),()=>{state.notes.forEach(n=>n.read=true);save();draw()},'wide')+state.notes.map(n=>'<p>'+(n.read?'':'● ')+new Date(n.time).toLocaleDateString(state.de?'de':'en-GB')+' · '+n.n+t(' new entries',' neue Einträge')+'</p>').join('')
+  }
+}
+function draw(){
+  actions=[]
+  document.documentElement.lang=state.de?'de':'en-GB'
+  const theme=state.theme||0,banner=state.banner||0
+  for(const [k,v] of Object.entries({accent:colours[theme],base:bases[theme],glow:colours[banner%14],x:55+banner*13%45+'%',y:banner*23%100+'%'}))document.body.style.setProperty('--'+k,v)
+  main.innerHTML='<header>'+(stack.length?button('‹ '+t('Back','Zurück'),backPage):'<b>◈ MANCSTREAM</b>')+button('🔔 '+state.notes.filter(n=>!n.read).length,()=>go('notes'))+'</header>'+
+    (lib.loading?'<progress></progress>':lib.error?'<p>'+t('Could not load playlist','Playlist konnte nicht geladen werden')+'</p>':'')+
+    (autoNext?button(t('Next episode','Nächste Folge')+' · '+seconds+' · '+t('Cancel','Abbrechen'),cancel,'wide'):'')+content()
+  nav.innerHTML=tabs().map((s,i)=>{
+    const dest=['Home','watch','suggest','menu'][i]
+    return button('<i>'+['⌂','☆','✦','⚙'][i]+'</i>'+s,()=>go(dest,null,true),page===dest?'on':'')
+  }).join('')
+}
+document.addEventListener('change',e=>{
+  const v=e.target.value
+  switch(e.target.id){
+    case 'playlist':send('open',v);go('Home',null,true);break
+    case 'kind':document.querySelector('#auth').hidden=v!=='provider';break
+    case 'interval':set('hours',Number(v));break
+    case 'expiry':book.expiry=v;save();draw();break
+  }
+})
+document.addEventListener('input',e=>{
+  if(e.target.id==='query'){
+    filter=e.target.value;limit=60
+    const pos=e.target.selectionStart
+    draw()
+    const field=document.querySelector('#query')
+    field.focus();field.setSelectionRange(pos,pos)
+  }
+})
+setInterval(()=>{
+  if(!document.hidden&&lib.selected&&!lib.loading&&Date.now()-updated>=(state.hours||24)*3600000){
+    updated=Date.now();send('update',lib.selected)
+  }
+},60000)
+send('ready')

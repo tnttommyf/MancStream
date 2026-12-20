@@ -1,0 +1,275 @@
+package com.mancstream.iptv;
+
+import android.app.*;
+import android.content.*;
+import android.os.*;
+import android.webkit.*;
+import android.view.*;
+import android.widget.*;
+import android.security.keystore.*;
+import android.util.Base64;
+import org.json.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.regex.*;
+import java.io.*;
+import java.net.*;
+import java.security.MessageDigest;
+import java.security.KeyStore;
+import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
+import androidx.media3.common.*;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.*;
+
+public class MainActivity extends Activity {
+    WebView web;
+    FrameLayout root;
+    SharedPreferences prefs;
+    JSONObject sources;
+    String selected="";
+    JSONArray items=new JSONArray();
+    Map<String,String> streams=new HashMap<>();
+    ExecutorService io=Executors.newSingleThreadExecutor();
+    Handler handler=new Handler(Looper.getMainLooper());
+    int generation;
+    ExoPlayer player;
+    FrameLayout video;
+    String current;
+    final Runnable sleep=()->stopVideo(false);
+
+    SecretKey key() throws Exception {
+        KeyStore store=KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        if(store.containsAlias("sources")) return (SecretKey)store.getKey("sources",null);
+        KeyGenerator g=KeyGenerator.getInstance("AES","AndroidKeyStore");
+        g.init(new KeyGenParameterSpec.Builder("sources",3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+        return g.generateKey();
+    }
+    void seal(File file,byte[] bytes) throws Exception {
+        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE,key());
+        android.util.AtomicFile out=new android.util.AtomicFile(file);
+        FileOutputStream f=out.startWrite();
+        try { f.write(c.getIV()); f.write(c.doFinal(bytes)); out.finishWrite(f); }
+        catch(Exception e){out.failWrite(f);throw e;}
+    }
+    byte[] read(File file) throws Exception {
+        byte[] b=new android.util.AtomicFile(file).readFully();
+        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,b,0,12));
+        return c.doFinal(b,12,b.length-12);
+    }
+    File file(String id){return new File(getFilesDir(),id);}
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        prefs=getSharedPreferences("library",0);
+        root=new FrameLayout(this);
+        root.setOnApplyWindowInsetsListener((v,i)->{
+            v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;
+        });
+        setContentView(root);
+        try {
+            sources=file("vault").exists()?new JSONObject(new String(read(file("vault")),"UTF-8")):new JSONObject();
+        }catch(Exception e){finish();return;}
+        web=new WebView(this);
+        root.addView(web);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.setWebViewClient(new WebViewClient(){
+            public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
+        });
+        web.addJavascriptInterface(new Object(){
+            @JavascriptInterface public void post(String message){
+                runOnUiThread(()->{
+                    try{command(new JSONObject(message));}catch(Exception e){publish(false,true);}
+                });
+            }
+        },"Native");
+        web.loadUrl("file:///android_asset/index.html");
+    }
+    void js(String s){web.evaluateJavascript(s,null);}
+    void publish(boolean loading,boolean error){
+        try{
+            JSONArray list=new JSONArray();
+            for(Iterator<String> it=sources.keys();it.hasNext();){
+                String id=it.next();
+                list.put(new JSONObject().put("id",id).put("name",sources.getJSONObject(id).getString("name")));
+            }
+            JSONObject state=new JSONObject().put("sources",list).put("items",items).put("selected",selected)
+                .put("loading",loading).put("error",error);
+            js("window.library(JSON.parse("+JSONObject.quote(state.toString())+"))");
+        }catch(Exception ignored){}
+    }
+    void command(JSONObject o)throws Exception{
+        String value=o.optString("value");
+        switch(o.getString("op")){
+            case "ready":
+                js("window.boot("+JSONObject.quote(prefs.getString("state","{}"))+")");
+                open(prefs.getString("selected",""));break;
+            case "save":prefs.edit().putString("state",value).apply();break;
+            case "file":startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),1);break;
+            case "add":
+                if(!value.startsWith("https://"))throw new IOException();
+                add(UUID.randomUUID().toString(),o);break;
+            case "delete":
+                if(!sources.has(value))return;
+                sources.remove(value);saveVault();file(value).delete();
+                open(value.equals(selected)?"":selected);break;
+            case "open":case "update":open(value);break;
+            case "clear":web.clearCache(true);break;
+            case "play":if(streams.containsKey(value))play(value,o.optLong("position"),o.optBoolean("de"));break;
+        }
+    }
+    void saveVault()throws Exception{seal(file("vault"),sources.toString().getBytes("UTF-8"));}
+    void add(String id,JSONObject o)throws Exception{sources.put(id,o);saveVault();open(id);}
+    byte[] limited(InputStream in)throws IOException{
+        try(InputStream input=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[16384];int n;
+            while((n=input.read(buf))!=-1){
+                if(out.size()+n>50000000)throw new IOException();
+                out.write(buf,0,n);
+            }
+            return out.toByteArray();
+        }
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(result!=RESULT_OK||request!=1||data==null)return;
+        io.execute(()->{
+            try{
+                String id=UUID.randomUUID().toString();
+                seal(file(id),limited(getContentResolver().openInputStream(data.getData())));
+                JSONObject o=new JSONObject().put("kind","file").put("name","M3U "+id.substring(0,5));
+                runOnUiThread(()->{try{add(id,o);}catch(Exception e){publish(false,true);}});
+            }catch(Exception e){runOnUiThread(()->publish(false,true));}
+        });
+    }
+    void open(String requested){
+        int token=++generation;
+        String id=sources.has(requested)?requested:sources.length()>0?sources.keys().next():"";
+        if(!selected.equals(id)){items=new JSONArray();streams.clear();}
+        selected=id;
+        prefs.edit().putString("selected",id).apply();
+        JSONObject source=sources.optJSONObject(id);
+        publish(source!=null,false);
+        if(source==null)return;
+        io.execute(()->{
+            try{
+                Map<String,String> urls=new HashMap<>();
+                JSONArray list=load(source,id,urls);
+                if(list.length()==0)throw new IOException();
+                runOnUiThread(()->{if(token==generation){items=list;streams=urls;publish(false,false);}});
+            }catch(Exception e){runOnUiThread(()->{if(token==generation)publish(false,true);});}
+        });
+    }
+    JSONArray load(JSONObject o,String id,Map<String,String> urls)throws Exception{
+        String kind=o.getString("kind"), address=o.optString("value");
+        URL base=null;
+        String body;
+        if(kind.equals("file"))body=new String(read(file(id)),"UTF-8");
+        else{
+            if(kind.equals("provider"))address=address.replaceAll("/+$","")+"/get.php?username="+android.net.Uri.encode(o.getString("user"))+"&password="+android.net.Uri.encode(o.getString("pass"))+"&type=m3u_plus&output=m3u8";
+            base=new URL(address);
+            if(kind.equals("direct"))body="#EXTINF:-1,"+o.getString("name")+"\n"+address;
+            else{
+                HttpURLConnection c=(HttpURLConnection)base.openConnection();
+                c.setConnectTimeout(15000);c.setReadTimeout(30000);
+                try{body=new String(limited(c.getInputStream()),"UTF-8");base=c.getURL();}
+                finally{c.disconnect();}
+                if(body.contains("#EXT-X-"))body="#EXTINF:-1,HLS\n"+base;
+            }
+        }
+        if(!body.contains("#EXTINF")&&!body.contains("#EXTM3U"))throw new IOException();
+        JSONArray list=new JSONArray();
+        Pattern attr=Pattern.compile("([\\w-]+)=\"([^\"]*)\"");
+        JSONObject meta=new JSONObject();
+        String name="";
+        MessageDigest sha=MessageDigest.getInstance("SHA-256");
+        for(String raw:body.split("\n")){
+            String line=raw.trim();
+            if(line.startsWith("#EXTINF:")){
+                meta=new JSONObject();
+                Matcher m=attr.matcher(line);
+                while(m.find())meta.put(m.group(1),m.group(2));
+                int comma=line.replaceAll("\"[^\"]*\"","").indexOf(',');
+                boolean quote=false;
+                for(int i=0;i<line.length();i++){
+                    if(line.charAt(i)=='"')quote=!quote;
+                    if(!quote&&line.charAt(i)==','){comma=i;break;}
+                }
+                name=comma<0?"":line.substring(comma+1).trim();
+            }else if(line.startsWith("#EXTGRP:"))meta.put("group-title",line.substring(8));
+            else if(!line.isEmpty()&&!line.startsWith("#")){
+                URL u;
+                try{u=new URL(base,line);}catch(Exception e){continue;}
+                if(!u.getProtocol().equals("https"))continue;
+                String key=Base64.encodeToString(sha.digest(u.toString().getBytes("UTF-8")),Base64.NO_WRAP);
+                String group=meta.optString("group-title","Other");
+                String tag=(group+" "+u.getPath()).toLowerCase(Locale.ROOT);
+                String type=tag.contains("serie")?"series":tag.matches(".*(movie|film|vod|kino|cinema).*")?"movies":"live";
+                JSONObject clean=new JSONObject();
+                for(String k:new String[]{"cast","director","year","plot","release","tvg-id","trailer","intro","recap"})if(meta.has(k))clean.put(k,meta.get(k));
+                if(urls.put(key,u.toString())==null)list.put(new JSONObject().put("name",name.isEmpty()?meta.optString("tvg-name","Stream"):name)
+                    .put("group",group).put("kind",type).put("id",key).put("meta",clean).put("logo",meta.optString("tvg-logo")));
+                meta=new JSONObject();name="";
+            }
+        }
+        return list;
+    }
+    void play(String id,long seconds,boolean de){
+        stopVideo(false);
+        current=id;
+        video=new FrameLayout(this);
+        root.addView(video);
+        video.setBackgroundColor(0xff000000);
+        PlayerView view=new PlayerView(this);
+        video.addView(view);
+        player=new ExoPlayer.Builder(this).build();
+        view.setPlayer(player);
+        view.setShowSubtitleButton(true);
+        view.setShowNextButton(false);view.setShowPreviousButton(false);
+        Button menu=new Button(this);menu.setText("⚙");
+        video.addView(menu,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT));
+        menu.setOnClickListener(v->{
+            PopupMenu popup=new PopupMenu(this,v);
+            for(float rate:new float[]{.5f,.75f,1,1.25f,1.5f,1.75f,2})popup.getMenu().add(rate+"×").setOnMenuItemClickListener(m->{player.setPlaybackSpeed(rate);return true;});
+            for(int minutes:new int[]{0,15,30,45,60,90,120})popup.getMenu().add("☾ "+minutes+" min").setOnMenuItemClickListener(m->{
+                handler.removeCallbacks(sleep);if(minutes>0)handler.postDelayed(sleep,minutes*60000L);return true;});
+            popup.getMenu().add("PiP").setOnMenuItemClickListener(m->{pip();return true;});
+            popup.getMenu().add(de?"Schliessen":"Close").setOnMenuItemClickListener(m->{stopVideo(false);return true;});
+            popup.show();
+        });
+        player.addListener(new Player.Listener(){
+            int retries;
+            public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)stopVideo(true);}
+            public void onPlayerError(PlaybackException error){
+                if(++retries<=3)handler.postDelayed(()->{if(player!=null&&id.equals(current))player.prepare();},2000);
+                else{Toast.makeText(MainActivity.this,de?"Stream nicht verfügbar":"Stream unavailable",Toast.LENGTH_LONG).show();stopVideo(false);}
+            }
+        });
+        player.setMediaItem(MediaItem.fromUri(streams.get(id)));
+        if(seconds>0)player.seekTo(seconds*1000);
+        player.prepare();player.play();handler.postDelayed(tick,5000);
+    }
+    final Runnable tick=new Runnable(){public void run(){
+        if(player==null)return;
+        if(player.isPlaying())report(false);
+        handler.postDelayed(this,5000);
+    }};
+    void report(boolean ended){
+        js("window.progress("+JSONObject.quote(current)+","+player.getCurrentPosition()/1000+","+Math.max(0,player.getDuration()/1000)+","+ended+")");
+    }
+    void stopVideo(boolean end){
+        handler.removeCallbacks(tick);handler.removeCallbacks(sleep);
+        if(player!=null){report(end);player.release();player=null;root.removeView(video);}
+    }
+    void pip(){
+        if(player!=null&&getPackageManager().hasSystemFeature("android.software.picture_in_picture"))
+            enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
+    }
+    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
+    @Override public void onBackPressed(){if(player!=null)stopVideo(false);else js("window.backPage()");}
+    @Override protected void onDestroy(){stopVideo(false);generation++;io.shutdownNow();web.destroy();super.onDestroy();}
+}
