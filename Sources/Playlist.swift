@@ -65,7 +65,7 @@ struct Playlist {
                 if name?.isEmpty != false { name = attribute("tvg-name", in: metadata) }
                 group = attribute("group-title", in: metadata) ?? "Weitere Sender"
                 meta = [:]
-                for key in ["cast","director","year","plot","release","tvg-id","catchup-source","trailer","intro","recap"] { meta[key] = attribute(key,in:metadata) }
+                for key in ["collection","cast","director","year","plot","release","tvg-id","catchup-source","trailer","intro","recap"] { meta[key] = attribute(key,in:metadata) }
                 logo = attribute("tvg-logo", in: metadata).flatMap { webURL($0, base: base) }
             } else if line.hasPrefix("#EXTGRP:") {
                 group = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)

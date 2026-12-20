@@ -74,6 +74,10 @@ struct Shell: View {
                 resume = command["position"] as? Double ?? 0
                 german = command["de"] as? Bool ?? false
                 playing = store.channels.first { $0.id == value }
+            case "seek":
+                if let p = command["seconds"] as? Double {
+                    NotificationCenter.default.post(name:Notification.Name("MancSeek"),object:p)
+                }
             case "sync": NotificationCenter.default.post(name:Notification.Name("MancSync"),object:value)
             case "save": UserDefaults.standard.set(value,forKey:"v2.library")
             case "clear": URLCache.shared.removeAllCachedResponses()

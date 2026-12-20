@@ -28,6 +28,12 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await step(b,0,False),[False,True])
                 self.assertEqual(await step(b,5,True),[True,True])
                 self.assertEqual(await step(a,5,False),[False,False])
+                await b.send(json.dumps(dict(p=15,playing=True,seek=True)))
+                self.assertEqual(json.loads(await a.recv()),{'play':False})
+                self.assertEqual(json.loads(await b.recv()),{'play':False})
+                await a.send(json.dumps(dict(p=30,playing=True,seek=True)))
+                self.assertNotIn('seek',json.loads(await a.recv()))
+                self.assertEqual(json.loads(await b.recv())['seek'],30)
                 await b.close()
                 async with connect(url) as c:
                     await c.send(json.dumps(dict(op='resume',token=guest['token'])))

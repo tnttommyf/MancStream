@@ -110,6 +110,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             case "ready":
                 js("window.boot("+JSONObject.quote(prefs.getString("state","{}"))+")");
                 open(prefs.getString("selected",""));break;
+            case "seek":if(player!=null)player.seekTo((long)(1000*o.getDouble("seconds")));break;
             case "sync":if(player!=null)player.setPlayWhenReady(value.equals("play"));break;
             case "save":prefs.edit().putString("state",value).apply();break;
             case "remind":
@@ -254,7 +255,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 String tag=(group+" "+u.getPath()).toLowerCase(Locale.ROOT);
                 String type=tag.contains("serie")?"series":tag.matches(".*(movie|film|vod|kino|cinema).*")?"movies":"live";
                 JSONObject clean=new JSONObject();
-                for(String k:new String[]{"cast","director","year","plot","release","tvg-id","catchup-source","trailer","intro","recap"})if(meta.has(k))clean.put(k,meta.get(k));
+                for(String k:new String[]{"collection","cast","director","year","plot","release","tvg-id","catchup-source","trailer","intro","recap"})if(meta.has(k))clean.put(k,meta.get(k));
                 if(urls.put(key,u.toString())==null)list.put(new JSONObject().put("name",name.isEmpty()?meta.optString("tvg-name","Stream"):name)
                     .put("group",group).put("kind",type).put("id",key).put("meta",clean).put("logo",meta.optString("tvg-logo")));
                 meta=new JSONObject();name="";

@@ -21,6 +21,7 @@ class Room:
         rooms.add(self)
         self.members = {}
         self.positions = {}
+        self.last_seen = {}
         self.playing = True
         self.held = set()
 
@@ -33,6 +34,11 @@ class Room:
     def status(self, role, p, playing):
         if role == 'host' and role not in self.held:
             self.playing = playing
+        now = time.monotonic()
+        self.last_seen[role] = now
+        for stale, last in self.last_seen.items():
+            if now-last > 4:
+                self.positions.pop(stale, None)
         self.positions[role] = p
         ready = len(self.positions) == 2 and len(self.members) == 2
         if ready:
@@ -90,11 +96,17 @@ async def handle(ws):
             if type(p) not in (int,float) or not 0 <= p <= 1e7 or type(data.get('playing')) is not bool:
                 return
             commands = room.status(role,p,data['playing'])
+            # A deliberate seek is distinct from natural drift. Only the host
+            # can ask another device to move its playhead.
+            seek = role == 'host' and data.get('seek') is True
             for member, play in commands.items():
                 target = room.members.get(member)
                 if target:
                     try:
-                        await target.send(json.dumps(dict(play=play)))
+                        command = dict(play=play)
+                        if seek and member == 'guest':
+                            command['seek'] = p
+                        await target.send(json.dumps(command))
                     except ConnectionClosed:
                         pass
     except (ValueError, TimeoutError, ConnectionClosed):

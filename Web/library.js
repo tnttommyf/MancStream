@@ -75,3 +75,15 @@ function reconcile(book,items){
   return old.size?fresh:[]
 }
 if(typeof module!=='undefined')module.exports.reconcile=reconcile
+function additions(items,fresh){
+  const added=new Set(fresh.map(x=>x.id))
+  const existing=items.filter(x=>!added.has(x.id))
+  const seasons=new Set(existing.filter(x=>x.kind==='series').map(x=>JSON.stringify([x.show,x.season])))
+  const shows=new Set(existing.filter(x=>x.kind==='series').map(x=>x.show))
+  const episodes=fresh.filter(x=>x.kind==='series')
+  const newSeasons=new Set(episodes.filter(x=>shows.has(x.show)).map(x=>JSON.stringify([x.show,x.season])).filter(k=>!seasons.has(k)))
+  const collections=new Set(existing.filter(x=>x.kind==='movies'&&x.meta.collection).map(x=>x.meta.collection))
+  return {n:fresh.length,episodes:episodes.length,seasons:newSeasons.size,
+    sequels:fresh.filter(x=>x.kind==='movies'&&collections.has(x.meta.collection)).length}
+}
+if(typeof module!=='undefined')module.exports.additions=additions

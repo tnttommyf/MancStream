@@ -269,6 +269,11 @@ struct PlayerScreen: View {
             let d = session.player.currentItem?.duration.seconds ?? 0
             if session.player.rate > 0 && p.isFinite { report(p,d.isFinite ? d : 0,false) }
         }
+        .onReceive(NotificationCenter.default.publisher(for:Notification.Name("MancSeek"))) { note in
+            if !session.expired,let p = note.object as? Double,p.isFinite,p>=0 {
+                session.player.seek(to:CMTime(seconds:p,preferredTimescale:600))
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for:Notification.Name("MancSync"))) { note in
             guard !session.expired else { return }
             if note.object as? String == "play" { if session.player.rate == 0 { session.player.play() } }

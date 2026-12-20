@@ -29,6 +29,12 @@ function suggested(xs,seed){
   return xs.filter(x=>!watched(x)&&x!==seed&&(!seed||x.group===seed.group))
     .sort((a,b)=>Number(groups.has(b.group))-Number(groups.has(a.group)))
 }
+function news(n){
+  return [n.n+t(' new entries',' neue Einträge'),
+    n.episodes&&n.episodes+t(' episodes',' Folgen'),
+    n.seasons&&n.seasons+t(' seasons',' Staffeln'),
+    n.sequels&&n.sequels+t(' sequels',' Fortsetzungen')].filter(Boolean).join(' · ')
+}
 window.boot=data=>{
   state=JSON.parse(data)
   state.books||={}
@@ -47,8 +53,9 @@ window.library=data=>{
       const now=Date.now()
       for(const x of fresh)patch(x,{added:now})
       if(fresh.length&&state.notify!==false){
-        state.notes.unshift({n:fresh.length,time:now})
-        remind(now+5000,fresh.length+t(' new entries',' neue Einträge'))
+        const note={...additions(items,fresh),time:now}
+        state.notes.unshift(note)
+        remind(now+5000,news(note))
       }
     }
     save()
@@ -79,6 +86,7 @@ function following(x){
 }
 window.nextEpisode=id=>{const next=following(itemMap.get(id));if(next)play(next)}
 function play(x){
+  lastSample=null
   if(autoNext)cancel()
   patch(x,{time:Date.now(),done:x.kind==='live'?false:rec(x).done});save()
   send('play',x.id,{next:!!following(x),intro:Number(x.meta.intro)||0,recap:Number(x.meta.recap)||0,position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
@@ -211,7 +219,7 @@ function content(){
     case 'watch':return '<h1>'+tabs()[1]+'</h1>'+grid(items.filter(fav))
     case 'suggest':return '<h1>'+tabs()[2]+'</h1>'+shelf(t('Release Calendar','Veröffentlichungskalender'),items.filter(x=>x.meta.release).sort((a,b)=>a.meta.release.localeCompare(b.meta.release)))+grid(suggested(items))
     case 'delete':return '<h1>'+esc(param.name)+'</h1>'+button(t('Confirm deletion','Löschen bestätigen'),()=>{send('delete',param.id);go('Home',null,true)})
-    case 'notes':return button(t('Mark all as read','Alle als gelesen markieren'),()=>{state.notes.forEach(n=>n.read=true);save();draw()},'wide')+state.notes.map(n=>'<p>'+(n.read?'':'● ')+new Date(n.time).toLocaleDateString(state.de?'de':'en-GB')+' · '+n.n+t(' new entries',' neue Einträge')+'</p>').join('')
+    case 'notes':return button(t('Mark all as read','Alle als gelesen markieren'),()=>{state.notes.forEach(n=>n.read=true);save();draw()},'wide')+state.notes.map(n=>'<p>'+(n.read?'':'● ')+new Date(n.time).toLocaleDateString(state.de?'de':'en-GB')+' · '+news(n)+'</p>').join('')
   }
 }
 function draw(){
@@ -257,7 +265,7 @@ setInterval(()=>{
 },60000)
 send('ready')
 
-let socket,room,connection='',retry
+let socket,room,connection='',retry,lastSample
 function together(){
   return '<p>'+t('Each person opens the same episode or film locally. Start both players at the beginning.','Beide öffnen lokal dieselbe Folge oder denselben Film. Beide Player am Anfang starten.')+'</p>'+
     '<b>'+esc(connection)+'</b>'+(socket?button(t('Leave','Verlassen'),disconnect,'wide'):
@@ -267,6 +275,7 @@ function together(){
 }
 function disconnect(){
   clearTimeout(retry)
+  lastSample=null
   const old=socket
   socket=room=null
   if(old?.readyState===1)old.send('{"op":"leave"}')
@@ -283,19 +292,25 @@ function connectRoom(message){
   try{ws=new WebSocket(url)}catch{return}
   socket=ws
   connection='…';draw()
-  ws.onopen=()=>ws.send(JSON.stringify(message))
+  ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify(message))}
   ws.onmessage=e=>{
     if(socket!==ws)return
-    const msg=JSON.parse(e.data)
+    let msg
+    try{msg=JSON.parse(e.data)}catch{return}
+    if(!msg||typeof msg!=='object')return
     if(msg.token){
-      room=msg
+      room=msg;lastSample=null
       connection=msg.role==='host'?'Code '+msg.code:t('Connected','Verbunden')
       draw()
-    }else if(typeof msg.play==='boolean')send('sync',msg.play?'play':'pause')
+    }else if(room&&typeof msg.play==='boolean'){
+      if(room.role==='guest'&&Number.isFinite(msg.seek)&&msg.seek>=0&&msg.seek<=1e7)send('seek','',{seconds:msg.seek})
+      send('sync',msg.play?'play':'pause')
+    }
   }
   ws.onclose=e=>{
     if(socket!==ws)return
     if(room&&e.code!==1000){
+      send('sync','pause')
       retry=setTimeout(()=>connectRoom({op:'resume',token:room.token}),2500)
       connection='↻'
     }else{
@@ -306,5 +321,11 @@ function connectRoom(message){
   }
 }
 window.sample=(p,playing)=>{
-  if(room&&socket?.readyState===1)socket.send(JSON.stringify({p,playing}))
+  if(!room||socket?.readyState!==1||!Number.isFinite(p)||p<0)return
+  const now=performance.now()
+  const elapsed=lastSample?(now-lastSample.now)/1000:0
+  const seek=!!(room.role==='host'&&lastSample&&elapsed<3&&
+    (p<lastSample.p-2||p>lastSample.p+2*elapsed+3))
+  lastSample={p,now}
+  socket.send(JSON.stringify({p,playing,seek}))
 }
