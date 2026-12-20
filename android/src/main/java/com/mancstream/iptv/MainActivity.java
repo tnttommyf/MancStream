@@ -95,7 +95,15 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         web.loadUrl("file:///android_asset/index.html");
     }
     void js(String s){web.evaluateJavascript(s,null);}
+    final Map<String,JSONObject> byId=new HashMap<>();
     void publish(boolean loading,boolean error){
+        if(!loading&&!error){
+            byId.clear();
+            for(int i=0;i<items.length();i++){
+                JSONObject row=items.optJSONObject(i);
+                byId.put(row.optString("id"),row);
+            }
+        }
         try{
             JSONArray list=new JSONArray();
             for(Iterator<String> it=sources.keys();it.hasNext();){
@@ -479,6 +487,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             }
             @Override public boolean onScroll(MotionEvent a,MotionEvent b,float dx,float dy){
                 if(a==null||player==null)return false;
+                if(Math.abs(a.getX()-b.getX())>Math.abs(a.getY()-b.getY()))return false;
                 float shift=(a.getY()-b.getY())/view.getHeight();
                 if(Math.abs(shift)<.04)return false;
                 if(a.getX()<view.getWidth()/2){
@@ -489,7 +498,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             }
             @Override public boolean onFling(MotionEvent a,MotionEvent b,float vx,float vy){
                 if(a==null||Math.abs(vx)<Math.abs(vy)||Math.abs(b.getX()-a.getX())<view.getWidth()*.3)return false;
-                js("window.swipe("+JSONObject.quote(current)+","+(vx<0?1:-1)+")");
+                if(stations.isEmpty()||a.getY()>view.getHeight()*.8||Math.abs(vx)<2*Math.abs(vy))return false;
+                stepStation(vx<0?1:-1);
                 return true;
             }
         });
@@ -547,10 +557,174 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 }
             }).show();
     }
+    private final ArrayList<JSONObject> stations=new ArrayList<>();
+    private int stationIndex, attempts, mediaGeneration;
+    private ListView stationPanel;
+    private LinearLayout stationNotice;
+    private TextView stationName;
+    private ImageView stationLogo;
+    private LinearLayout loadingBox;
+    private TextView loadingText;
+    private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
+    private void prepareStations(String id){
+        stations.clear();
+        stationIndex=0;
+        JSONObject currentRow=byId.get(id);
+        if(currentRow==null||!"live".equals(currentRow.optString("kind")))return;
+        String group=currentRow.optString("group");
+        for(int i=0;i<items.length();i++){
+            JSONObject row=items.optJSONObject(i);
+            if(!"live".equals(row.optString("kind"))||!group.equals(row.optString("group")))continue;
+            if(id.equals(row.optString("id")))stationIndex=stations.size();
+            stations.add(row);
+        }
+    }
+    private void stepStation(int step){
+        if(!stations.isEmpty())tune((stationIndex+step+stations.size())%stations.size());
+    }
+    private void tune(int index){
+        if(player==null||index<0||index>=stations.size())return;
+        stationPanel.setVisibility(View.GONE);
+        String id=stations.get(index).optString("id");
+        if(id.equals(current)||!streams.containsKey(id))return;
+        report(false);
+        mediaGeneration++;
+        attempts=0;
+        player.stop();
+        player.clearMediaItems();
+        current=id;
+        stationIndex=index;
+        player.setMediaItem(MediaItem.fromUri(streams.get(id)));
+        player.prepare();
+        player.play();
+        announceStation();
+        video.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+    private void announceStation(){
+        if(stations.isEmpty()||stationNotice==null)return;
+        final int generation=mediaGeneration;
+        JSONObject station=stations.get(stationIndex);
+        String name=station.optString("name");
+        stationName.setText(name);
+        stationLogo.setImageDrawable(null);
+        stationNotice.setVisibility(View.VISIBLE);
+        web.evaluateJavascript("window.tuned("+JSONObject.quote(current)+")",raw->{
+            if(mediaGeneration!=generation)return;
+            try{
+                String programme=new JSONArray("["+raw+"]").optString(0,"");
+                if(!programme.isEmpty())stationName.setText(name+"\n"+programme);
+            }catch(Exception ignored){}
+        });
+        String logo=station.optString("logo");
+        if(logo.startsWith("https://")||logo.startsWith("http://"))artwork.execute(()->{
+            if(mediaGeneration!=generation)return;
+            try{
+                HttpURLConnection c=(HttpURLConnection)new URL(logo).openConnection();
+                c.setConnectTimeout(2500);c.setReadTimeout(2500);
+                try(InputStream input=c.getInputStream()){
+                    android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
+                    options.inSampleSize=2;
+                    android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeStream(input,null,options);
+                    runOnUiThread(()->{if(mediaGeneration==generation)stationLogo.setImageBitmap(bitmap);});
+                }finally{c.disconnect();}
+            }catch(Exception ignored){}
+        });
+        handler.postDelayed(()->{if(mediaGeneration==generation)stationNotice.setVisibility(View.GONE);},3200);
+    }
+    private void toggleStations(){
+        if(stationPanel==null)return;
+        if(stationPanel.getVisibility()==View.VISIBLE){stationPanel.setVisibility(View.GONE);return;}
+        stationPanel.setVisibility(View.VISIBLE);
+        stationPanel.setSelection(stationIndex);
+        stationPanel.invalidateViews();
+    }
+    private void installControls(boolean de){
+        loadingBox=new LinearLayout(this);
+        loadingBox.setGravity(Gravity.CENTER);
+        loadingBox.setBackgroundColor(0xbb071426);
+        loadingText=new TextView(this);
+        loadingText.setPadding(dp(8),dp(8),dp(8),dp(8));
+        loadingText.setText(de?"Stream wird geladen …":"Loading stream …");
+        loadingBox.addView(new ProgressBar(this),dp(32),dp(32));
+        loadingBox.addView(loadingText);
+        video.addView(loadingBox,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+        if(stations.isEmpty())return;
+        LinearLayout bar=new LinearLayout(this);
+        String[] labels=de?new String[]{"Vorheriger Sender","Senderliste","Nächster Sender"}:new String[]{"Previous channel","Channels","Next channel"};
+        for(int i=0;i<3;i++){
+            int delta=i-1;
+            Button b=new Button(this);
+            b.setText(new String[]{"❮","☰","❯"}[i]);
+            b.setContentDescription(labels[i]);
+            b.setOnClickListener(v->{if(delta==0)toggleStations();else stepStation(delta);});
+            bar.addView(b,dp(48),dp(48));
+        }
+        video.addView(bar,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+        stationNotice=new LinearLayout(this);
+        stationNotice.setGravity(Gravity.CENTER_VERTICAL);
+        stationNotice.setBackgroundColor(0xd9071426);
+        stationLogo=new ImageView(this);
+        stationName=new TextView(this);
+        stationName.setMaxLines(3);
+        stationName.setPadding(dp(8),dp(6),dp(8),dp(6));
+        stationNotice.addView(stationLogo,dp(56),dp(48));
+        stationNotice.addView(stationName);
+        FrameLayout.LayoutParams info=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
+        info.topMargin=dp(55);
+        video.addView(stationNotice,info);
+        stationPanel=new ListView(this);
+        stationPanel.setBackgroundColor(0xf2071426);
+        stationPanel.setAdapter(new BaseAdapter(){
+            public int getCount(){return stations.size();}
+            public Object getItem(int i){return stations.get(i);}
+            public long getItemId(int i){return i;}
+            public View getView(int i,View recycled,ViewGroup parent){
+                TextView text=recycled==null?new TextView(MainActivity.this):(TextView)recycled;
+                text.setText((stationIndex==i?"▶  ":"")+stations.get(i).optString("name"));
+                text.setTextColor(stationIndex==i?0xffffafc9:0xffffffff);
+                text.setBackgroundColor(stationIndex==i?0x443c6c99:0x00000000);
+                text.setPadding(dp(16),dp(15),dp(12),dp(15));
+                return text;
+            }
+        });
+        stationPanel.setOnItemClickListener((parent,cell,i,key)->tune(i));
+        stationPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(Math.min(dp(340),root.getWidth()*2/3),-1,Gravity.RIGHT);
+        panel.topMargin=dp(52);
+        video.addView(stationPanel,panel);
+        announceStation();
+    }
+    private void recover(PlaybackException error,boolean de){
+        if(player==null)return;
+        if(++attempts<=3){
+            int token=mediaGeneration;
+            loadingBox.setVisibility(View.VISIBLE);
+            loadingText.setText(de?"Verbindung wird wiederhergestellt …":"Reconnecting …");
+            handler.postDelayed(()->{
+                if(player==null||token!=mediaGeneration)return;
+                if(player.getPlaybackState()==Player.STATE_ENDED)player.seekToDefaultPosition();
+                player.prepare();player.play();
+            },2000);
+            return;
+        }
+        String reason=de?"Stream nicht verfügbar":"Stream unavailable";
+        if(error!=null)switch(error.errorCode){
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:reason=de?"Zeitüberschreitung beim Stream":"Stream timed out";break;
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:reason=de?"Verbindung zum Anbieter fehlgeschlagen":"Could not reach provider";break;
+            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:reason=de?"Anbieter hat den Stream abgelehnt":"Provider rejected the stream";break;
+            case PlaybackException.ERROR_CODE_DECODING_FAILED:reason=de?"Videoformat nicht unterstützt":"Unsupported video format";break;
+        }
+        Toast.makeText(this,reason,Toast.LENGTH_LONG).show();
+        if(stations.isEmpty())stopVideo(false);
+        else loadingBox.setVisibility(View.GONE);
+    }
     void play(String id,long seconds,boolean de,JSONObject opts){
         clearPreview();
         stopVideo(false);
         current=id;
+        mediaGeneration++;
+        attempts=0;
+        prepareStations(id);
         mini=false;
         try{startForegroundService(new Intent(this,AudioService.class));}catch(IllegalStateException ignored){}
         video=new FrameLayout(this);
@@ -558,10 +732,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         video.setBackgroundColor(0xff000000);
         PlayerView view=new PlayerView(this);
         video.addView(view);
-        player=new ExoPlayer.Builder(this).build();
+        androidx.media3.exoplayer.DefaultLoadControl buffering=new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(50000,50000,1250,5000).build();
+        player=new ExoPlayer.Builder(this).setLoadControl(buffering).build();
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true);
         view.setPlayer(player);
         gestures(view);
+        installControls(de);
         view.setShowSubtitleButton(true);
         view.setShowNextButton(false);view.setShowPreviousButton(false);
         Button menu=new Button(this);menu.setText("⚙");
@@ -571,6 +748,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             for(float rate:new float[]{.5f,.75f,1,1.25f,1.5f,1.75f,2})popup.getMenu().add(rate+"×").setOnMenuItemClickListener(m->{player.setPlaybackSpeed(rate);return true;});
             for(int minutes:new int[]{0,15,30,45,60,90,120})popup.getMenu().add("☾ "+minutes+" min").setOnMenuItemClickListener(m->{
                 handler.removeCallbacks(sleep);if(minutes>0)handler.postDelayed(sleep,minutes*60000L);return true;});
+            if(!stations.isEmpty())popup.getMenu().add(de?"Senderliste":"Channels").setOnMenuItemClickListener(m->{toggleStations();return true;});
             for(String key:new String[]{"intro","recap"})if(opts.optLong(key)>0)
                 popup.getMenu().add((de?"Überspringen · ":"Skip ")+key).setOnMenuItemClickListener(m->{player.seekTo(opts.optLong(key)*1000);return true;});
             for(int mode:new int[]{0,3,4})popup.getMenu().add(mode==0?"Fit":mode==3?"Stretch":"Zoom").setOnMenuItemClickListener(m->{view.setResizeMode(mode);return true;});
@@ -599,12 +777,20 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             popup.show();
         });
         player.addListener(new Player.Listener(){
-            int retries;
-            public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)stopVideo(true);}
-            public void onPlayerError(PlaybackException error){
-                if(++retries<=3)handler.postDelayed(()->{if(player!=null&&id.equals(current))player.prepare();},2000);
-                else{Toast.makeText(MainActivity.this,de?"Stream nicht verfügbar":"Stream unavailable",Toast.LENGTH_LONG).show();stopVideo(false);}
+            public void onPlaybackStateChanged(int state){
+                if(player==null)return;
+                loadingBox.setVisibility(state==Player.STATE_BUFFERING?View.VISIBLE:View.GONE);
+                if(state==Player.STATE_READY){
+                    loadingText.setText(de?"Stream wird geladen …":"Loading stream …");
+                    int token=mediaGeneration;
+                    handler.postDelayed(()->{if(token==mediaGeneration&&player!=null&&player.isPlaying())attempts=0;},15000);
+                }
+                if(state==Player.STATE_ENDED){
+                    if(stations.isEmpty())stopVideo(true);
+                    else recover(null,de);
+                }
             }
+            public void onPlayerError(PlaybackException error){recover(error,de);}
         });
         player.setMediaItem(MediaItem.fromUri(streams.get(id)));
         if(seconds>0)player.seekTo(seconds*1000);
@@ -616,22 +802,23 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(player.getPlaybackState()==Player.STATE_READY)
             js("window.sample("+player.getCurrentPosition()/1000.0+","+player.getPlayWhenReady()+")");
         if(player.isPlaying()&&++ticks%5==0)report(false);
-        handler.postDelayed(this,5000);
+        handler.postDelayed(this,1000);
     }};
     void report(boolean ended){
         js("window.progress("+JSONObject.quote(current)+","+player.getCurrentPosition()/1000+","+Math.max(0,player.getDuration()/1000)+","+ended+")");
     }
     void stopVideo(boolean end){
         handler.removeCallbacks(tick);handler.removeCallbacks(sleep);
+        mediaGeneration++;stations.clear();stationPanel=null;stationNotice=null;
         castRequested=false;
         if(booster!=null){booster.release();booster=null;}
-        if(player!=null){stopService(new Intent(this,AudioService.class));report(end);player.release();player=null;root.removeView(video);}
+        if(player!=null){stopService(new Intent(this,AudioService.class));report(end);player.release();player=null;root.removeView(video);js("window.playbackClosed()");}
     }
     void pip(){
         if(player!=null&&getPackageManager().hasSystemFeature("android.software.picture_in_picture"))
             enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
-    @Override public void onBackPressed(){if(player!=null)stopVideo(false);else js("window.backPage()");}
+    @Override public void onBackPressed(){if(stationPanel!=null&&stationPanel.getVisibility()==View.VISIBLE){toggleStations();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
     @Override protected void onDestroy(){if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();artwork.shutdownNow();web.destroy();super.onDestroy();}
 }

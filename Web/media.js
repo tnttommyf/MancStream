@@ -67,6 +67,7 @@ window.coverResult=(key,rows)=>{
 }
 let saveTimer
 function deferSave(){clearTimeout(saveTimer);saveTimer=setTimeout(save,300)}
+window.playbackClosed=()=>{save();if(!document.activeElement?.matches('input,textarea'))draw()}
 function canResume(x){return x.kind!=='live'&&rec(x).position>0&&!watched(x)&&!rec(x).hidden}
 function showActions(target){
   const x=itemMap.get(target.dataset.resume)
@@ -108,7 +109,8 @@ document.addEventListener('contextmenu',e=>{
   if(target){e.preventDefault();clearTimeout(pressTimer);if(!document.querySelector('.resume-menu'))showActions(target)}
 })
 function ensureEpisodes(){
-  const item=page==='detail'&&itemMap.get(param)
+  if(page!=='detail')return
+  const item=itemMap.get(param)
   if(!item?.meta.seriesID||lib.loading||items.some(x=>x.meta.parentID===item.id))return
   const key=lib.selected+'|'+item.id
   if(requestedSeries===key)return

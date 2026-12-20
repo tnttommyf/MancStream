@@ -18,10 +18,19 @@ def verify(file):
             if package.getinfo(root+name).file_size == 0:
                 raise ValueError(f'Empty {name}')
         if ios:
-            ats = plistlib.loads(package.read(root+'Info.plist'))['NSAppTransportSecurity']
+            info = plistlib.loads(package.read(root+'Info.plist'))
+            assert info['CFBundleIdentifier'] == 'com.mancstream.iptv'
+            assert info['CFBundleDisplayName'] == 'MancStream'
+            assert info['CFBundleIcons']['CFBundlePrimaryIcon']['CFBundleIconName'] == 'AppIcon'
+            assert package.getinfo(root+'Assets.car').file_size > 0
+            assert package.getinfo(root+'AppIcon60x60@2x.png').file_size > 0
+            ats = info['NSAppTransportSecurity']
             for host in ['kongskulltv909.org','guides85792.wd.business-cloud-8.ru']:
                 if not ats['NSExceptionDomains'][host]['NSExceptionAllowsInsecureHTTPLoads']:
                     raise ValueError('Missing ATS exception')
+        else:
+            assert any(n.endswith('/ic_launcher.xml') for n in package.namelist())
+            assert sum(n.endswith('/ic_foreground.png') for n in package.namelist()) >= 5
         for path in Path('Web').rglob('*'):
             if path.is_file() and package.read(assets+path.relative_to('Web').as_posix()) != path.read_bytes():
                 raise ValueError(f'Packaged content differs from {path}')

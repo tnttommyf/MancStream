@@ -30,7 +30,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator){
         coordinator.controls.remove()
     }
-    @MainActor final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+    @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
         let controls=FullScreenStations()
         func playerViewController(_ controller:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator){
             coordinator.animate(alongsideTransition:nil) { [weak self,weak controller] context in

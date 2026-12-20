@@ -4,6 +4,16 @@ import UserNotifications
 import Combine
 import UniformTypeIdentifiers
 
+private extension WKWebView {
+    @MainActor func invoke(_ script:String,arguments:[String:Any]) async throws -> Any {
+        try await withCheckedThrowingContinuation { continuation in
+            callAsyncJavaScript(script,arguments:arguments,in:nil,in:.page) { result in
+                continuation.resume(with:result)
+            }
+        }
+    }
+}
+
 struct Shell: View {
     @EnvironmentObject var store: LibraryStore
     @State private var guide = false
@@ -105,9 +115,9 @@ struct Shell: View {
                   size <= 50000000,let xml = try? String(contentsOf:file,encoding:.utf8) else { return }
             web.callAsyncJavaScript("window.importGuide(xml)",arguments:["xml":xml],in:nil,in:.page,completionHandler:nil)
         }
-        .sheet(item:$playing) { item in
+        .sheet(item:$playing,onDismiss:{ web.evaluateJavaScript("window.playbackClosed()",completionHandler:nil) }) { item in
             PlayerScreen(channel:item,stations:playerStations,title:playerTitle,tuned:{ id in
-                let result = try? await web.callAsyncJavaScript("return window.tuned(id)",arguments:["id":id],in:nil,in:.page)
+                let result = try? await web.invoke("return window.tuned(id)",arguments:["id":id])
                 return result as? String ?? ""
             },resume:resume,german:german,hasNext:hasNext,swipe:{ delta in
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
@@ -190,7 +200,7 @@ struct Browser: UIViewRepresentable {
             let web=parent.web
             delivery=Task {
                 do {
-                    _ = try await web.callAsyncJavaScript("window.startBatch(data)",arguments:["data":state],in:nil,in:.page)
+                    _ = try await web.invoke("window.startBatch(data)",arguments:["data":state])
                     if store.loading || store.error != nil { return }
                     for start in stride(from:0,to:channels.count,by:250) {
                         try Task.checkCancellation()
@@ -201,10 +211,10 @@ struct Browser: UIViewRepresentable {
                             return ["id":id,"name":item.name,"group":item.group,"logo":item.logo?.absoluteString ?? "",
                                     "kind":kind,"fav":favorites.contains(id),"meta":item.meta]
                         }
-                        _ = try await web.callAsyncJavaScript("window.appendBatch(rows)",arguments:["rows":rows],in:nil,in:.page)
+                        _ = try await web.invoke("window.appendBatch(rows)",arguments:["rows":rows])
                     }
                     try Task.checkCancellation()
-                    _ = try await web.callAsyncJavaScript("window.endBatch()",arguments:[:],in:nil,in:.page)
+                    _ = try await web.invoke("window.endBatch()",arguments:[:])
                 } catch {
                     if !Task.isCancelled {
                         _ = try? await web.evaluateJavaScript("window.batchFailure()")
