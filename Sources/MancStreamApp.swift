@@ -3,7 +3,7 @@ import AVKit
 import UniformTypeIdentifiers
 import Combine
 
-private let aqua = Color(red:0.18,green:0.87,blue:0.83)
+private let aqua = Color(red:0.82,green:0.66,blue:0.70)
 private let night = Color(red:0.035,green:0.055,blue:0.09)
 private let panel = Color(red:0.085,green:0.12,blue:0.18)
 
@@ -26,7 +26,7 @@ struct MainView: View {
     @State private var deleting: Source?
     @State private var started = false
     var items: [Channel] {
-        let list = tab == 1 ? store.channels.filter { store.favorites.contains($0.id) } : store.channels.filter { $0.category == category && (group == "Alle" || $0.group == group) }
+        let list = tab == 1 ? store.channels.filter { $0.category != .live && store.favorites.contains($0.id) } : store.channels.filter { $0.category == category && (group == "Alle" || $0.group == group) }
         return search.isEmpty ? list : list.filter { $0.name.localizedCaseInsensitiveContains(search) || $0.group.localizedCaseInsensitiveContains(search) }
     }
     var groups: [String] {
@@ -34,9 +34,10 @@ struct MainView: View {
     }
     var body: some View {
         TabView(selection:$tab) {
-            NavigationStack { browse }.tabItem { Label("Entdecken",systemImage:"tv") }.tag(0)
-            NavigationStack { favoritesView }.tabItem { Label("Favoriten",systemImage:"heart") }.tag(1)
-            NavigationStack { sourcesView }.tabItem { Label("Playlists",systemImage:"square.stack") }.tag(2)
+            NavigationStack { home }.tabItem { Label("Home",systemImage:"house") }.tag(0)
+            NavigationStack { favoritesView }.tabItem { Label("Watchlist",systemImage:"bookmark") }.tag(1)
+            NavigationStack { suggestions }.tabItem { Label("Suggestions",systemImage:"sparkles") }.tag(2)
+            NavigationStack { settings }.tabItem { Label("Settings",systemImage:"gearshape") }.tag(3)
         }
         .onChange(of:tab) { _,_ in search = "" }
         .onChange(of:store.selected?.id) { _,_ in category = .live; group = "Alle"; search = "" }
@@ -57,6 +58,127 @@ struct MainView: View {
             Button("Entfernen",role:.destructive) { if let source=deleting { store.delete(source) }; deleting=nil }
             Button("Abbrechen",role:.cancel) { deleting=nil }
         } message: { Text("Die gespeicherten Zugangsdaten dieser Quelle werden von diesem Gerät entfernt.") }
+    }
+    @State private var section: Category?
+    @AppStorage("mancstream.history") private var historyIDs = ""
+    private var recent: [Channel] {
+        let ids = historyIDs.split(separator: ",").map(String.init)
+        let lookup = Dictionary(store.channels.map { ($0.id,$0) }, uniquingKeysWith: { first,_ in first })
+        return ids.compactMap { lookup[$0] }
+    }
+    private func start(_ item: Channel) {
+        var ids = historyIDs.split(separator: ",").map(String.init).filter { $0 != item.id }
+        ids.insert(item.id,at:0)
+        historyIDs = ids.prefix(200).joined(separator:",")
+        playing = item
+    }
+    private func english(_ cat: Category) -> String {
+        switch cat { case .movies: return "Movies"; case .series: return "Series"; case .live: return "Live TV" }
+    }
+    private func shelf(_ title: String, _ entries: [Channel]) -> some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                NavigationLink("View All") { catalogue(title,entries) }.font(.caption)
+            }
+            if entries.isEmpty { Text("Nothing here yet").font(.caption).foregroundStyle(.secondary) }
+            ScrollView(.horizontal,showsIndicators:false) {
+                LazyHStack(spacing:10) {
+                    ForEach(Array(entries.prefix(20))) { item in
+                        Button { start(item) } label: {
+                            VStack(alignment:.leading) {
+                                AsyncImage(url:item.logo) { image in image.resizable().scaledToFit() } placeholder: {
+                                    Image(systemName:item.category.icon).font(.largeTitle).foregroundStyle(aqua)
+                                }.frame(width:105,height:item.category == .live ? 70 : 145).background(panel,in:RoundedRectangle(cornerRadius:12))
+                                Text(item.name).font(.caption).lineLimit(2).frame(width:105,alignment:.leading)
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+    private func catalogue(_ title: String,_ entries: [Channel]) -> some View {
+        List(entries) { item in
+            HStack {
+                Button { start(item) } label: { Label(item.name,systemImage:item.category.icon) }.buttonStyle(.plain)
+                Spacer()
+                Button { store.toggle(item) } label: { Image(systemName:store.favorites.contains(item.id) ? "bookmark.fill" : "bookmark") }.buttonStyle(.borderless)
+            }
+        }.navigationTitle(title)
+    }
+    private var home: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:20) {
+                masthead
+                searchBar
+                if let source = store.selected {
+                    HStack {
+                        playlistChooser(source)
+                        Button { store.open(source,forceRefresh:true) } label: { Label("Update",systemImage:"arrow.clockwise") }.disabled(store.loading)
+                    }.padding(12).background(panel,in:RoundedRectangle(cornerRadius:15))
+                } else {
+                    Button("Add Playlist") { tab=3; adding=true }
+                }
+                if !search.isEmpty {
+                    shelf("Search Results",store.channels.filter { $0.name.localizedCaseInsensitiveContains(search) || $0.group.localizedCaseInsensitiveContains(search) })
+                } else if let cat = section {
+                    Button { section=nil } label: { Label("Home",systemImage:"chevron.left") }
+                    Text(english(cat)).font(.largeTitle.bold())
+                    let entries = store.channels.filter { $0.category == cat }
+                    HStack {
+                        NavigationLink("All") { catalogue("All",entries) }
+                        Spacer()
+                        NavigationLink(cat == .live ? "Favourites" : "Watchlist") { catalogue("Saved",entries.filter { store.favorites.contains($0.id) }) }
+                        Spacer()
+                        NavigationLink("History") { catalogue("History",recent.filter { $0.category == cat }) }
+                    }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:12))
+                    ForEach(orderedGroups(entries),id:\.self) { name in
+                        shelf(name,entries.filter { $0.group == name })
+                    }
+                } else {
+                    shelf("Continue Watching",recent.filter { $0.category != .live })
+                    HStack(spacing:10) {
+                        ForEach([Category.movies,.series,.live],id:\.self) { cat in
+                            Button { section=cat } label: {
+                                VStack(spacing:10) {
+                                    Image(systemName:cat.icon).font(.title)
+                                    Text(english(cat)).font(.subheadline.bold())
+                                }.frame(maxWidth:.infinity).padding(.vertical,20)
+                                .background(LinearGradient(colors:[panel,aqua.opacity(0.20),night],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:14))
+                                .overlay(RoundedRectangle(cornerRadius:14).stroke(aqua.opacity(0.65)))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    shelf("Recently Watched Channels",recent.filter { $0.category == .live })
+                    shelf("Favourite Channels",store.channels.filter { $0.category == .live && store.favorites.contains($0.id) })
+                    shelf("History",recent)
+                }
+                if store.loading { ProgressView() }
+            }.padding(16)
+        }.background(night).toolbar(.hidden,for:.navigationBar)
+    }
+    private func orderedGroups(_ entries: [Channel]) -> [String] {
+        var seen = Set<String>()
+        return entries.map(\.group).filter { seen.insert($0).inserted }
+    }
+    private var suggestions: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) {
+                Text("Suggestions").font(.largeTitle.bold())
+                let groups = Set(recent.filter { $0.category != .live }.map(\.group))
+                let ids = Set(recent.map(\.id))
+                shelf("Because You Watched…",store.channels.filter { $0.category != .live && groups.contains($0.group) && !ids.contains($0.id) })
+            }.padding(16)
+        }.background(night)
+    }
+    private var settings: some View {
+        List {
+            NavigationLink("Playlists") { sourcesView }
+            NavigationLink("Language") { Text("English (UK)") }
+            NavigationLink("History") { catalogue("History",recent) }
+        }.navigationTitle("Settings")
     }
     var masthead: some View {
         HStack {
@@ -137,20 +259,20 @@ struct MainView: View {
             Button { adding=true } label: { Label("Neue Playlist hinzufügen",systemImage:"plus.circle") }
         } label: {
             VStack(alignment:.leading,spacing:7) {
-                Text("AKTIVE PLAYLIST").font(.caption2.weight(.bold)).foregroundStyle(aqua).tracking(1.5)
+                Text("ACTIVE PLAYLIST").font(.caption2.weight(.bold)).foregroundStyle(aqua).tracking(1.5)
                 HStack(spacing:8) {
                     Text(source.name).font(.title2.bold()).lineLimit(1).foregroundStyle(.white)
                     Image(systemName:"chevron.down.circle.fill").font(.subheadline).foregroundStyle(aqua)
                 }
                 Text(store.loading ? "Playlist wird geladen …" : "\(store.channels.count) Streams · \(store.sources.count) Playlists").font(.subheadline).foregroundStyle(.secondary)
-                Text("Playlist wechseln").font(.caption.weight(.semibold)).foregroundStyle(aqua)
+                Text("Switch Playlist").font(.caption.weight(.semibold)).foregroundStyle(aqua)
             }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
         }.accessibilityLabel("Playlist wechseln")
     }
     var searchBar: some View {
         HStack {
             Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-            TextField("Sender, Filme oder Serien suchen",text:$search).autocorrectionDisabled()
+            TextField("Search movies, series or channels",text:$search).autocorrectionDisabled()
             if !search.isEmpty { Button { search="" } label: { Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) } }
         }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:13))
     }
@@ -162,7 +284,7 @@ struct MainView: View {
                 LazyVStack(spacing:9) {
                     ForEach(items) { channel in
                         HStack(spacing:12) {
-                            Button { playing=channel } label: {
+                            Button { start(channel) } label: {
                                 HStack(spacing:12) {
                                     ZStack {
                                         RoundedRectangle(cornerRadius:12).fill(aqua.opacity(0.10)).frame(width:52,height:52)
@@ -185,7 +307,7 @@ struct MainView: View {
     }
     var favoritesView: some View {
         ScrollView { VStack(alignment:.leading,spacing:18) {
-            Text("Favoriten").font(.largeTitle.bold())
+            Text("Watchlist").font(.largeTitle.bold())
             Text("Deine Lieblingsstreams aus der aktiven Quelle.").font(.subheadline).foregroundStyle(.secondary)
             searchBar
             channelList
