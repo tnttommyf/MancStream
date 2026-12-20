@@ -5,7 +5,7 @@ let activeCover,coverTimeout
 function image(x,cls=''){
   const parent=itemMap.get(x.meta.parentID)||x
   const src=[x.logo,parent.logo,book.covers?.[parent.id]].find(s=>/^https?:\/\//i.test(s)&&!unavailable.has(s))
-  if(!src&&x.kind==='live')return '▷'
+  if(!src&&x.kind==='live')return '<img src="logo.jpg" alt="">' 
   return '<img decoding="async" loading="lazy" referrerpolicy="no-referrer" class="'+cls+'" data-cover="'+esc(parent.id)+'" '+(src?'src="'+esc(src)+'"':'')+' alt="">'
 }
 function observeCovers(){

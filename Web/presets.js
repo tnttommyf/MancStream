@@ -5,7 +5,7 @@ const presets=[
   {id:'1A4B5AF1-7C22-47D0-9FF1-68C04A9B2A88',name:'Guides',address:'http://guides85792.wd.business-cloud-8.ru'}
 ]
 function presetBar(edit=false){
-  return '<section class="presets">'+presets.map(p=>{
+  return '<section class="presets">'+(edit?presets:presets.slice(0,1)).map(p=>{
     const saved=lib.sources.find(s=>s.id===p.id)
     const active=lib.selected===p.id
     return button((active?'✓ ':'')+esc(saved?.name||p.name)+'<small>'+

@@ -414,7 +414,7 @@ struct PlayerScreen: View {
                     if item.status == .failed || interrupted {
                         if !triedAlternate,let url=channel.alternate,url != channel.url {
                             triedAlternate=true; interrupted=false; session.tune(url)
-                            if lastPosition>0 { player.seek(to:CMTime(seconds:lastPosition,preferredTimescale:600)) }
+                            if lastPosition>0 { await player.seek(to:CMTime(seconds:lastPosition,preferredTimescale:600)) }
                             continue
                         }
                         let error=item.error as NSError?

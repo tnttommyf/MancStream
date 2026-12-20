@@ -40,6 +40,45 @@ function bannerImage(i,cls=''){
   const file=pendingSlots.has(i+1)?banners[0]:banners[i]||banners[0]
   return '<img class="banner '+cls+'" alt="'+file.slice(3,-4)+'" src="Banners/'+encodeURIComponent(file)+'">'
 }
+const profiles={'Midnight Black':'#090b12','Ocean Blue':'#092844','Cinema Red':'#3e1019','Purple Night':'#24123e','Luxury Gold':'#372a12','Frosted Glass':'#375069',Graphite:'#292e35','Snow White':'#f3f6fa'}
+const accents={'Original Turquoise':'#2edfd4','Metallic Blue':'#63a6ff','Hot Pink':'#ff57ba','Ruby Red':'#fa495a','Royal Purple':'#b586ff','Emerald Green':'#37dd99',Gold:'#ffd476',Silver:'#dce3ed','Sunset Orange':'#ff8b38','Ice Blue':'#a0e9ff','Rose Gold':'#ffbcac','Neon Lime':'#c3ff40'}
+// Background, primary and secondary metals. Slots stay stable across upgrades.
+const metals=[
+ '0a1a31 f5a1be bbcce6','161c38 ff7abe 63abff','112842 76daff ffba9f','321019 ff6161 4fd29c','0a2b21 ffce71 e95054',
+ '190d13 ff8739 dc3929','252044 ffbbdc adedff','0b3028 9ee9ad fbbada','063751 59d7fb ffd55c','31170d ffad60 ef6545',
+ '152b46 c1eeff a2b7ff','3d1024 ff8ba5 ffd4ce','270e26 f5adcf dbe6ff','220d11 ff4b51 fff0cd','140e39 be95ff 5de5ff',
+ '080407 ff3838 a80012','231426 f7c56e eb6085','1c2028 cddbec e6b875','071526 67baff cfdcee','061d14 4ae5a1 f8cd68',
+ '21070b f6515d d89365','190c2d c098ff dfe4f1'
+]
+const upcoming=['Clean Rose Gold','Clean Ice Blue','Clean Black Gold','Clean Neon','Clean Orange Titanium','Clean Diamond Silver','Manchester at Night','Hollywood Cinema','Retro Cinema','Horror Night','New Year’s Eve','Summer Cinema','Easter Edition','Winter Wonderland']
+let sentAccent
+function applyTheme(){
+  let [base,accent,glow]=(metals[state.banner]||metals[0]).split(' ').map(v=>'#'+v)
+  if(state.match===false){
+    base=profiles[state.profile]||bases[state.theme]||bases[0]
+    accent=/^#[0-9a-f]{6}$/i.test(state.custom)?state.custom:colours[state.theme]||colours[0]
+    glow=accent
+  }
+  const b=document.body
+  b.classList.toggle('light',base===profiles['Snow White'])
+  b.classList.toggle('listing',!!state.listing)
+  b.classList.toggle('square',!!state.square)
+  for(const [key,value] of Object.entries({base,accent,glow,poster:['86px','112px','146px'][state.size??1]}))b.style.setProperty('--'+key,value)
+  if(sentAccent!==accent){sentAccent=accent;send('accent',accent.slice(1))}
+}
+function manual(values){Object.assign(state,values,{match:false});save();draw()}
+function appearance(){
+  return '<h2>'+t('Accent','Akzent')+'</h2><div class="choices">'+Object.entries(accents).map(([name,c])=>button('<i style="background:'+c+'"></i>'+(name==='Original Turquoise'?t(name,'Original Türkis'):name),()=>manual({custom:c}),state.custom===c?'on':'')).join('')+'</div>'+
+    '<label>'+t('Custom colour','Eigene Farbe')+'<input id="custom" type="color" value="'+document.body.style.getPropertyValue('--accent')+'"></label>'+
+    '<h2>'+t('Surface','Oberfläche')+'</h2><div class="choices">'+Object.keys(profiles).map(profile=>button(profile,()=>manual({profile}),profile===state.profile?'on':'')).join('')+'</div>'+
+    '<h2>Cover</h2>'+[t('Small','Klein'),t('Medium','Mittel'),t('Large','Groß')].map((s,i)=>button(s,()=>set('size',i),(state.size??1)===i?'on':'')).join('')+
+    button(state.listing?t('List','Liste'):t('Tiles','Kacheln'),()=>set('listing',!state.listing))+
+    button(state.square?t('Square','Eckig'):t('Rounded','Abgerundet'),()=>set('square',!state.square))+
+    button(t('Restore defaults','Standarddesign wiederherstellen'),()=>{for(const k of ['match','profile','banner','custom','theme','size','listing','square'])delete state[k];save();draw()},'wide')
+}
+document.addEventListener('input',e=>{if(e.target.id==='custom'){state.match=false;state.custom=e.target.value;applyTheme();save()}})
+document.addEventListener('change',e=>{if(e.target.id==='custom')draw()})
+
 function designPanel(){
   const selected=banners[state.banner]&&!pendingSlots.has(state.banner+1)?state.banner:0
   function card(i){
@@ -55,18 +94,20 @@ function designPanel(){
   const clean=slots.filter(i=>banners[i].slice(3).startsWith('Clean '))
   const regular=slots.filter(i=>!clean.includes(i))
   return bannerImage(selected,'featured')+'<h2>'+t('Metallic colours','Metallic-Farben')+'</h2>'+
-    '<div class="grid swatches">'+colours.map((c,i)=>button('<span style="--swatch:'+c+'">'+((state.theme||0)===i?'✓':i+1)+'</span>',()=>set('theme',i),(state.theme||0)===i?'on':'')).join('')+'</div>'+
+    '<div class="grid swatches">'+colours.map((c,i)=>button('<span style="--swatch:'+c+'">'+((state.theme||0)===i?'✓':i+1)+'</span>',()=>manual({theme:i,custom:null}),(state.theme||0)===i?'on':'')).join('')+'</div>'+
     button(t('Match colours to design','Farben an Design anpassen')+' · '+(state.match===false?t('Off','Aus'):t('On','An')),()=>{
       state.match=state.match===false
       if(state.match)state.theme=matches[selected]
       save();draw()
-    },'wide')+'<h2>Design</h2><div class="grid banners clean">'+clean.map(card).join('')+'</div>'+
-    '<h2>Banner</h2><div class="grid banners original">'+regular.map(card).join('')+'</div>'
+    },'wide')+appearance()+'<h2>Designs</h2><div class="grid banners"><div class="clean">'+clean.map(card).join('')+'</div>'+
+    '<div class="original">'+regular.map(card).join('')+'</div></div>'
 }
 function topBar(){
   const count=state.notes.filter(n=>!n.read).length
   const label=t('Notifications','Mitteilungen')
   return '<header>'+(stack.length?button('‹ '+t('Back','Zurück'),backPage):button(icon('bars')+'<span class="sr">'+tabs()[3]+'</span>',()=>go('menu')))+
+    button('<img class="brand" alt="MancStream" src="logo.jpg">',()=>go('Home',null,true),'brandButton')+
+    button('',()=>send('cancelSleep')).replace('<button ','<button hidden id="clock" ')+
     '<div class="line">'+button(icon('bell')+'<span class="sr">'+label+'</span>'+(count?'<sup>'+count+'</sup>':''),()=>go('notes'))+
     button(icon('menu')+'<span class="sr">'+tabs()[3]+'</span>',()=>go('menu',null,true))+'</div></header>'
 }

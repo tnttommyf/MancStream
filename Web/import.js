@@ -16,6 +16,7 @@ function phaseName(code){
 }
 function explain(code){
   const errors={
+    manual:t("Use ↻ once to save this playlist offline.","Mit ↻ die Playlist einmal lokal speichern."),
     auth:t('Login rejected. Check username and password.','Anmeldung abgelehnt. Benutzername und Passwort prüfen.'),
     expired:t('Subscription expired.','Abonnement abgelaufen.'),
     banned:t('Account blocked.','Konto gesperrt.'),
@@ -41,6 +42,7 @@ function explain(code){
   return t('Check the connection and source format.','Verbindung und Quellformat prüfen.')
 }
 function importStatus(){
+  if(lib.stage==="restore"&&!lib.error)return ""
   if(lib.loading)return '<p role="status">'+phaseName(lib.stage)+' … <span id="received"></span></p><progress></progress>'
   if(lib.error){
     const [stage,reason]=String(lib.reason||'').split(':')
@@ -65,7 +67,7 @@ window.startBatch=data=>{
     return
   }
   batch={...data,items:[]}
-  if(data.stage){
+  if(data.stage&&data.stage!=="restore"){
     lib={...data,loading:true,stage:'transfer',items}
     if(page!=='preset')draw()
   }

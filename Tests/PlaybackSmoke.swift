@@ -6,7 +6,7 @@ import AVFoundation
             let player=AVPlayer(url:URL(string:"http://127.0.0.1:8080/"+path)!)
             player.isMuted=true
             let start:Double=name=="resume" ? 0.6:0
-            if !name.hasSuffix("m3u8"){player.seek(to:CMTime(seconds:start,preferredTimescale:600))}
+            if !name.hasSuffix("m3u8"){await player.seek(to:CMTime(seconds:start,preferredTimescale:600))}
             player.play()
             var advanced=false
             for _ in 0..<50 {

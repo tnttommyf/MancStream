@@ -68,6 +68,7 @@ function reconcile(book,items){
     const migrated=counts.get(key)===1&&previous&&!ids.has(previous)&&!old.has(x.id)
     if(migrated&&book.records[previous]&&!book.records[x.id]){
       book.records[x.id]=book.records[previous]
+      if(book.favouriteOrder)book.favouriteOrder=book.favouriteOrder.map(id=>id===previous?x.id:id)
       delete book.records[previous]
     }
     if(!old.has(x.id)&&!migrated)fresh.push(x)
