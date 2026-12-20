@@ -15,7 +15,7 @@ const colours=['#f5a1be','#c3d4ea','#e4c170','#80d7bd','#96acf9','#e49fc2','#77c
 const bases=['#0a1a31','#263242','#30261b','#072e32','#132853','#361b32','#103345','#28194a','#381720','#1f3025','#402519','#133439','#292b36','#191e44']
 const tabs=()=>['Home',t('Watchlist','Merkliste'),t('Suggestions','Vorschläge'),t('Settings','Einstellungen')]
 const kinds=()=>({movies:t('Movies','Filme'),series:t('Series','Serien'),live:'Live TV'})
-const settings=()=>['Playlists',t('Colours & Design','Farben & Design'),t('Language','Sprache'),'Player','Live TV','Watch Together',t('Notifications','Mitteilungen'),t('Personalisation','Personalisierung'),t('Watch Statistics','Sehstatistik'),t('Storage & Backup','Speicher & Backup'),t('About','Über')]
+const settings=()=>['Playlists',t('Colors & Design','Farben & Design'),t('Language','Sprache'),'Player','Live TV','Watch Together',t('Notifications','Mitteilungen'),t('Personalisation','Personalisierung'),t('Watch Statistics','Sehstatistik'),t('Storage & Backup','Speicher & Backup'),t('About','Über')]
 function save(){send('save',JSON.stringify(state))}
 function set(key,v){state[key]=v;save();draw()}
 function rec(x){return book.records[x.id]||{}}
