@@ -1,5 +1,5 @@
 import XCTest
-@testable import MancStream
+@testable import MediaHost
 
 final class DecoderTests:XCTestCase {
     func testPoster() async throws {

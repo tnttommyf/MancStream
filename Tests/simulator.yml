@@ -1,3 +1,27 @@
+  MediaHost:
+    type: application
+    platform: iOS
+    sources:
+      - Tests/Host.swift
+      - Sources/PlaybackSession.swift
+      - Sources/Decoder.swift
+      - Sources/Posters.swift
+      - Sources/Playlist.swift
+      - Sources/Xtream.swift
+      - Sources/Source.swift
+      - Sources/SleepCountdown.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mancstream.tests.host
+    info:
+      path: TestInfo.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoads: true
+        UILaunchScreen: {}
+    dependencies:
+      - package: KSPlayer
   DecoderTests:
     type: bundle.unit-test
     platform: iOS
@@ -7,12 +31,12 @@
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.mancstream.iptv.tests
     dependencies:
-      - target: MancStream
+      - target: MediaHost
 schemes:
   DecoderCheck:
     build:
       targets:
-        MancStream: all
+        MediaHost: all
         DecoderTests: [test]
     test:
       targets: [DecoderTests]
