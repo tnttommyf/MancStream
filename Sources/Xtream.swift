@@ -153,20 +153,23 @@ final class Xtream {
         let info=row["info"] as? Row
         let formats=[row["container_extension"],row["extension"],info?["container_extension"]]
         var ext=formats.map { Self.text($0).trimmingCharacters(in:CharacterSet(charactersIn:".")) }
-            .first { $0.range(of:"^[A-Za-z0-9]{1,10}$",options:.regularExpression) != nil } ?? "mp4"
+            .first { $0.range(of:"^[A-Za-z0-9]{1,10}$",options:.regularExpression) != nil } ?? ""
         if type=="live" { ext=liveExt }
-        guard let url=URL(string:series ? root+"/series-info/"+id : root+"/"+type+path+id+"."+ext) else { return nil }
+        guard let url=URL(string:series ? root+"/series-info/"+id : root+"/"+type+path+id+(ext.isEmpty ? "" : "."+ext)) else { return nil }
         let cat=Self.text(row["category_id"])
         let group=parent?.group ?? groups[cat] ?? (cat.isEmpty ? "Other" : "#"+cat)
         var meta=["xcID":"xc-"+type+"-"+id,"kind":kind]
         var name=Self.text(row["name"])
-        var logo=artwork(row[series ? "cover" : "stream_icon"])
+        let keysForImage=series ? ["cover","stream_icon","movie_image"] : ["stream_icon","cover","movie_image"]
+        var logo=keysForImage.compactMap{artwork(row[$0])}.first ?? artwork(info?["movie_image"])
+        let tmdb=Self.text(row["tmdb_id"])
+        if Self.valid(tmdb) {meta["tmdb"]=tmdb}
         if series { meta["seriesID"]=id }
         if let parent {
             let number=Self.text(row["episode_num"])
             let s=Self.text(row["season"])
             name=parent.name+" S"+(s.isEmpty ? season : s)+"E"+(number.isEmpty ? id : number)+" "+Self.text(row["title"])
-            logo=artwork((row["info"] as? Row)?["movie_image"]) ?? parent.logo
+            logo=artwork(info?["movie_image"]) ?? logo ?? parent.logo
             meta["parentID"]=parent.id
         }
         for (src,dest) in [("epg_channel_id","tvg-id"),("year","year"),("releaseDate","release"),("cast","cast"),("director","director"),("plot","plot")] {
@@ -226,7 +229,7 @@ final class Xtream {
             guard returned.isEmpty || returned==id else {return nil}
             row["stream_id"]=id
             let updated=channel(row,kind:"movies",groups:[:])
-            return updated?.alternate ?? updated?.url
+            return updated?.alternate ?? (updated?.url.pathExtension.isEmpty == false ? updated?.url:nil)
         }
         return nil
     }

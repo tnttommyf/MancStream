@@ -6,12 +6,18 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.2.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "2.2.1"
+    CURRENT_PROJECT_VERSION: "7"
+packages:
+  KSPlayer:
+    url: https://github.com/kingslay/KSPlayer.git
+    exactVersion: 2.3.4
 targets:
   MancStream:
     type: application
     platform: iOS
+    dependencies:
+      - package: KSPlayer
     sources:
       - Sources
       - path: Web

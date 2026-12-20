@@ -2,6 +2,7 @@ import SwiftUI
 import AVKit
 import AVFoundation
 import Combine
+import KSPlayer
 
 var playerAccent:Color {
     let c=Int(UserDefaults.standard.string(forKey:"accent") ?? "2edfd4",radix:16) ?? 0x2edfd4
@@ -74,6 +75,34 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
 @MainActor final class PlaybackSession: ObservableObject {
     let player: AVPlayer
     private var url: URL
+    @Published var decoder:KSMEPlayer?
+    var position:Double { decoder?.currentPlaybackTime ?? player.currentTime().seconds }
+    var duration:Double { decoder?.duration ?? player.currentItem?.duration.seconds ?? 0 }
+    var running:Bool {
+        if let decoder {return decoder.isPlaying && decoder.loadState == .playable}
+        return player.timeControlStatus == .playing
+    }
+    func seekTo(_ p:Double){
+        if let decoder {decoder.seek(time:p){_ in}}
+        else {player.seek(to:CMTime(seconds:p,preferredTimescale:600))}
+    }
+    func decode(from:Double){
+        stopMedia()
+        KSOptions.logger=SilentDecoderLog()
+        let options=KSOptions()
+        options.hardwareDecode=true
+        options.preferredForwardBufferDuration=1.5
+        options.maxBufferDuration=16
+        options.startPlayTime=max(0,from)
+        options.formatContextOptions["protocol_whitelist"]="http,https,tcp,tls,crypto"
+        options.formatContextOptions["rw_timeout"]=10000000
+        options.formatContextOptions["reconnect"]=0
+        let engine=KSMEPlayer(url:url,options:options)
+        decoder=engine
+        engine.pipController?.canStartPictureInPictureAutomaticallyFromInline=true
+        engine.prepareToPlay()
+        engine.play()
+    }
     private var observation:NSKeyValueObservation?
     private var since:TimeInterval?
     private var stationID=""
@@ -99,7 +128,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     init(url: URL) {
         self.url = url
         self.player = AVPlayer(url:url)
-        player.currentItem?.preferredForwardBufferDuration=5
+        player.currentItem?.preferredForwardBufferDuration=2
     }
     func play() {
         do {
@@ -122,8 +151,9 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         retry()
     }
     func retry(from position:Double=0) {
+        stopMedia()
         let item=AVPlayerItem(url:url)
-        item.preferredForwardBufferDuration=5
+        item.preferredForwardBufferDuration=2
         player.replaceCurrentItem(with:item)
         if position.isFinite && position>0 { player.seek(to:CMTime(seconds:position,preferredTimescale:600)) }
         play()
@@ -137,6 +167,9 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         stopMedia()
     }
     private func stopMedia() {
+        decoder?.pipController?.stopPictureInPicture()
+        decoder?.shutdown()
+        decoder=nil
         player.pause()
         // Disconnect the underlying live stream, rather than only muting it.
         player.replaceCurrentItem(with:nil)
@@ -168,6 +201,7 @@ struct PlayerScreen: View {
             if !UIAccessibility.isVoiceOverRunning {showing=false}
         }
     }
+    @State private var decoderStart=Date()
     @State private var triedAlternate=false
     private var visible:[Channel] {
         let rank=Dictionary(uniqueKeysWithValues:favourites.enumerated().map{($1,$0)})
@@ -219,13 +253,13 @@ struct PlayerScreen: View {
     @State private var gravity: AVLayerVideoGravity = .resizeAspect
     private func tr(_ en:String,_ de:String)->String { german ? de : en }
     private func seek(_ delta:Double) {
-        let p = session.player.currentTime().seconds
-        if p.isFinite { session.player.seek(to:CMTime(seconds:max(0,p+delta),preferredTimescale:600)) }
+        let p = session.position
+        if p.isFinite { session.seekTo(max(0,p+delta)) }
         UIImpactFeedbackGenerator(style:.light).impactOccurred()
     }
     private func savePosition() {
-        let p = session.player.currentTime().seconds
-        let d = session.player.currentItem?.duration.seconds ?? 0
+        let p = session.position
+        let d = session.duration
         if p.isFinite && p > 0 { report(channel.id,p,d.isFinite ? d : 0,false) }
     }
     private var live:LiveActions? {
@@ -260,7 +294,12 @@ struct PlayerScreen: View {
         }
     }
     private var video: some View {
-        NativeVideoPlayer(player:session.player,gravity:gravity,live:live)
+        ZStack {
+            if let engine=session.decoder {
+                DecoderSurface(engine:engine,gravity:gravity)
+                if !locked && (!expanded || showing) { DecoderControls(engine:engine,german:german) }
+            } else { NativeVideoPlayer(player:session.player,gravity:gravity,live:live) }
+        }
             .aspectRatio(expanded ? nil : 16/9,contentMode:.fit)
             .simultaneousGesture(TapGesture().onEnded { if expanded {reveal()} })
             .overlay(alignment:.topLeading) {
@@ -305,7 +344,7 @@ struct PlayerScreen: View {
                     .accessibilityLabel(tr("Full screen","Vollbild"))
                 Menu {
                     ForEach([0.5,0.75,1,1.25,1.5,1.75,2],id: \.self) { rate in
-                        Button(String(rate)+"×") { session.player.defaultRate = Float(rate); session.player.rate = Float(rate) }
+                        Button(String(rate)+"×") { if let engine=session.decoder { engine.playbackRate=Float(rate) } else { session.player.defaultRate = Float(rate); session.player.rate = Float(rate) } }
                     }
                     Button("Zoom") { gravity = .resizeAspectFill }
                     Button(tr("Fit","Einpassen")) { gravity = .resizeAspect }
@@ -313,7 +352,7 @@ struct PlayerScreen: View {
                     ForEach(["intro","recap"],id: \.self) { key in
                         if let end = Double(channel.meta[key] ?? ""),end.isFinite && end>0 {
                             Button(tr("Skip ","Überspringen · ")+key) {
-                                session.player.seek(to:CMTime(seconds:end,preferredTimescale:600))
+                                session.seekTo(end)
                             }
                         }
                     }
@@ -420,7 +459,7 @@ struct PlayerScreen: View {
         .onAppear { if !started { started=true
             session.measure=measure
             session.track(channel.id)
-            if channel.category != .live && resume.isFinite { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
+            if channel.category != .live && resume>0 && resume.isFinite { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
             session.play(); if !stations.isEmpty { announce() } } }
         .onDisappear { hideTask?.cancel() }
         // Do not pause on backgrounding: PiP must continue while Telegram is open.
@@ -438,31 +477,54 @@ struct PlayerScreen: View {
             }
         }
         .onReceive(Timer.publish(every:5,on:.main,in:.common).autoconnect()) { _ in
-            let p = session.player.currentTime().seconds
-            let d = session.player.currentItem?.duration.seconds ?? 0
-            session.flush(session.player.timeControlStatus == .playing)
-            if session.player.timeControlStatus == .playing && p.isFinite { report(channel.id,p,d.isFinite ? d : 0,false) }
+            let p = session.position
+            let d = session.duration
+            session.flush(session.running)
+            if session.running && p.isFinite { report(channel.id,p,d.isFinite ? d : 0,false) }
         }
         .onReceive(NotificationCenter.default.publisher(for:Notification.Name("MancSeek"))) { note in
             if !session.expired,let p = note.object as? Double,p.isFinite,p>=0 {
-                session.player.seek(to:CMTime(seconds:p,preferredTimescale:600))
+                session.seekTo(p)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for:Notification.Name("MancSync"))) { note in
             guard !session.expired else { return }
+            if let engine=session.decoder { if note.object as? String=="play"{engine.play()}else{engine.pause()};return }
             if note.object as? String == "play" { if session.player.rate == 0 { session.player.play() } }
             else { session.player.pause() }
         }
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) { _ in
-            let p = session.player.currentTime().seconds
-            if ready && p.isFinite && !session.expired { sample(p,session.player.rate > 0) }
+            let p = session.position
+            if ready && p.isFinite && !session.expired { sample(p,session.running) }
         }
         .task {
             while !Task.isCancelled {
                 session.checkDeadline()
+                if let engine=session.decoder,!failed {
+                    ready=engine.isReadyToPlay
+                    buffering=engine.loadState != .playable
+                    if engine.playbackState == .finished {
+                        session.close(); report(channel.id,0,0,true);dismiss();return
+                    }
+                    if session.running || engine.playbackState == .paused {decoderStart=Date()}
+                    if Date().timeIntervalSince(decoderStart)>16 {
+                        issue=tr("Decoder stalled. Check stream access or format.","Decoder angehalten. Streamzugriff oder Format prüfen.")+" "+issue
+                        failed=true;engine.shutdown()
+                    }
+                }
                 if let item=session.player.currentItem,!failed {
                     let player=session.player
                     if item.status == .failed || interrupted {
+                        let failure=item.error as NSError?
+                        let nested=(failure?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
+                        let http=item.errorLog()?.events.last?.errorStatusCode ?? 0
+                        let unsupported=[-11828,-11829,-11833,-11838].contains(failure?.code ?? 0) || nested == -12938 || failure?.code == -12938
+                        if channel.category != .live && unsupported && ![401,403,404].contains(http) {
+                            issue="AVPlayer "+String(nested ?? failure?.code ?? http)
+                            decoderStart=Date();ready=false;buffering=true;interrupted=false
+                            session.decode(from:lastPosition)
+                            continue
+                        }
                         if !triedAlternate,channel.category != .live {
                             triedAlternate=true
                             var alternative=channel.alternate
@@ -489,7 +551,7 @@ struct PlayerScreen: View {
                         else if status>=400 { issue="HTTP "+String(status) }
                         else if [-11828,-11829,-11833,-11838].contains(error?.code ?? 0) { issue=tr("AVPlayer cannot open this format or codec.","AVPlayer kann dieses Format oder diesen Codec nicht öffnen.") }
                         else { issue=tr("Playback interrupted","Wiedergabe unterbrochen")+" · AVPlayer "+String(code ?? status) }
-                        if retries<3 && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
+                        if retries<2 && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
                             retries+=1
                             ready=false;buffering=true
                             do { try await Task.sleep(nanoseconds:2_000_000_000) } catch { break }
