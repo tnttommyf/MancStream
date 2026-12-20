@@ -11,7 +11,7 @@ let state={},lib={sources:[],items:[]},items=[],book={},page='Home',param,stack=
 let autoTimer,autoNext,seconds,updated=Date.now()
 const t=(en,de)=>state.de?de:en
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-const colours=['#e5af9c','#c3d4ea','#e4c170','#80d7bd','#96acf9','#e49fc2','#77cbe9','#bc9ef4','#de867f','#bbc48b','#efac76','#a2e8ef','#d6d4da','#b0a7ee']
+const colours=['#f5a1be','#c3d4ea','#e4c170','#80d7bd','#96acf9','#e49fc2','#77cbe9','#bc9ef4','#de867f','#bbc48b','#efac76','#a2e8ef','#d6d4da','#b0a7ee']
 const bases=['#0a1a31','#263242','#30261b','#072e32','#132853','#361b32','#103345','#28194a','#381720','#1f3025','#402519','#133439','#292b36','#191e44']
 const tabs=()=>['Home',t('Watchlist','Merkliste'),t('Suggestions','Vorschläge'),t('Settings','Einstellungen')]
 const kinds=()=>({movies:t('Movies','Filme'),series:t('Series','Serien'),live:'Live TV'})
@@ -125,9 +125,10 @@ function picker(){
 function home(){
   const m=recent(items.filter(x=>x.kind==='movies')),s=recent(items.filter(x=>x.kind==='series')),l=items.filter(x=>x.kind==='live')
   const h=historyOf(items),last=h.find(x=>x.kind!=='live')
-  return '<div class="hero"><b>◈</b> Manc<b>Stream</b></div>'+button('⌕ '+t('Search','Suche'),()=>go('search'),'wide')+picker()+
+  return bannerImage(state.banner,'featured')+picker()+
+    button(icon('search')+t('Search Movies, Series, Live TV…','Filme, Serien, Live TV suchen…'),()=>go('search'),'wide find')+
+    '<section class="channels">'+['live','movies','series'].map(k=>button(icon(k)+kinds()[k],()=>go('kind',k),'metal '+k)).join('')+'</section>'+
     shelf(t('Continue Watching','Weiterschauen'),h.filter(x=>rec(x).position&&!watched(x)))+
-    '<section>'+Object.entries(kinds()).map(([k,name],i)=>button('<i>'+['▶','▤','▣'][i]+'</i>'+name,()=>go('kind',k),'metal')).join('')+'</section>'+
     shelf(t('New Movies','Neue Filme'),m)+shelf(t('New Series','Neue Serien'),unique(s,x=>x.show))+
     shelf(t('New Episodes','Neue Folgen'),s)+
     (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),suggested([...m,...s]))+(last?shelf(t('Because You Watched','Weil du das gesehen hast')+' · '+last.name,suggested(items,last)):''))+
@@ -189,7 +190,7 @@ function toggle(label,key){return button(label+' · '+(state[key]===false?t('Off
 function settingsPanel(){
   switch(param){
     case 0:return playlists()
-    case 1:return '<div class="grid">'+colours.map((c,i)=>button('<b style="color:'+c+'">◆ '+(i+1)+'</b>',()=>set('theme',i),i===(state.theme||0)?'on':'')).join('')+'</div>'+toggle(t('Match colours to design','Farben an Design anpassen'),'match')+'<h2>Banner</h2><div class="grid">'+Array.from({length:18},(_,i)=>button('<div style="background:linear-gradient('+(15+i*19)+'deg,'+bases[i%14]+','+colours[i%14]+');padding:20px">'+(i+1)+'</div>',()=>{state.banner=i;if(state.match!==false)state.theme=i%14;set('banner',i)},i===(state.banner||0)?'on':'')).join('')+'</div>'
+    case 1:return designPanel()
     case 2:return button('English (UK)',()=>set('de',false),'wide')+button('Deutsch',()=>set('de',true),'wide')
     case 3:return toggle(t('Autoplay next episode','Nächste Folge automatisch starten'),'autoplay')
     case 4:return television()
@@ -227,12 +228,13 @@ function draw(){
   document.documentElement.lang=state.de?'de':'en-GB'
   const theme=state.theme||0,banner=state.banner||0
   for(const [k,v] of Object.entries({accent:colours[theme],base:bases[theme],glow:colours[banner%14],x:55+banner*13%45+'%',y:banner*23%100+'%'}))document.body.style.setProperty('--'+k,v)
-  main.innerHTML='<header>'+(stack.length?button('‹ '+t('Back','Zurück'),backPage):'<b>◈ MANCSTREAM</b>')+button('🔔 '+state.notes.filter(n=>!n.read).length,()=>go('notes'))+'</header>'+
+  main.dataset.page=page
+  main.innerHTML=topBar()+
     (lib.loading?'<progress></progress>':lib.error?'<p>'+t('Could not load playlist','Playlist konnte nicht geladen werden')+'</p>':'')+
     (autoNext?button(t('Next episode','Nächste Folge')+' · '+seconds+' · '+t('Cancel','Abbrechen'),cancel,'wide'):'')+content()
   nav.innerHTML=tabs().map((s,i)=>{
     const dest=['Home','watch','suggest','menu'][i]
-    return button('<i>'+['⌂','☆','✦','⚙'][i]+'</i>'+s,()=>go(dest,null,true),page===dest?'on':'')
+    return button(icon(dest)+s,()=>go(dest,null,true),page===dest?'on':'')
   }).join('')
 }
 document.addEventListener('change',e=>{

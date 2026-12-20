@@ -16,8 +16,8 @@ def verify(file):
         for name in (['Info.plist', 'MancStream'] if ios else ['AndroidManifest.xml', 'classes.dex']):
             if package.getinfo(root+name).file_size == 0:
                 raise ValueError(f'Empty {name}')
-        for path in Path('Web').glob('*'):
-            if path.is_file() and package.read(assets+path.name) != path.read_bytes():
+        for path in Path('Web').rglob('*'):
+            if path.is_file() and package.read(assets+path.relative_to('Web').as_posix()) != path.read_bytes():
                 raise ValueError(f'Packaged content differs from {path}')
     print(file.name, hashlib.sha256(file.read_bytes()).hexdigest())
 

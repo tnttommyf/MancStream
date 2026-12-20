@@ -15,8 +15,6 @@ nav button,b{color:var(--accent)}
 nav button,.link,.tile{border:0;background:none}
 nav button:not(.on){color:#abb8ca}
 i{display:block;font:23px system-ui}
-.hero{background:linear-gradient(112deg,#030710aa,transparent),repeating-linear-gradient(130deg,#ffffff06 0 1px,transparent 1px 4px),radial-gradient(ellipse at var(--x) var(--y),var(--glow),var(--base) 55%,#010311);border-radius:20px;box-shadow:inset 0 1px #ffffff59;padding:28px 18px;font-size:clamp(28px,7vw,50px);font-weight:250;letter-spacing:-1px;margin:8px 0 14px}
-.metal{flex:1;background:repeating-linear-gradient(4deg,#fff1 0 1px,transparent 1px 3px),linear-gradient(165deg,#fbfcff,#acb7c8 42%,#727e91 48%,#c9d1dc 80%,var(--accent));color:#081324;box-shadow:inset 0 2px 2px white,inset 0 -3px 4px #0007,0 5px 10px #0008;font-weight:750}
 section{margin:16px 0}
 .row{display:flex;overflow:auto;gap:10px;scrollbar-width:none;align-items:flex-start}
 .tile{flex:none;padding:0;width:112px;text-align:left;font-size:13px}
@@ -30,3 +28,55 @@ section{margin:16px 0}
 progress{width:100%;accent-color:var(--accent)}
 .detail{max-height:34vh;max-width:100%;display:block;margin:auto;border-radius:15px}
 .logo img{max-width:64px;max-height:42px}
+/* The JPEG artwork is rendered at its own ratio, without overlays or effects. */
+.banner{width:100%;height:auto;display:block}
+.featured{margin:0 auto 10px}
+main{padding:5px 13px 90px;max-width:980px}
+main[data-page=Home] .featured{margin:0 -13px 12px;width:calc(100% + 26px)}
+body{background:radial-gradient(ellipse at 38% 30%,var(--base),#02050d 85%) fixed}
+header{margin:0 0 4px;min-height:44px}
+svg{display:inline-block;width:21px;height:21px;vertical-align:middle;filter:drop-shadow(0 1px 2px #030613)}
+button,select,input,.metal{
+ border:1px solid transparent;
+ color:#f8f6ff;
+ background:linear-gradient(180deg,#293448,#111b2b 30%,#060b15 70%,#1b2435) padding-box,
+ linear-gradient(119deg,var(--accent),#fcfaff 10%,#466693 34%,#fdf5ff 50%,#747889 62%,#7bc6ff 90%,#fff) border-box;
+ box-shadow:inset 0 1px 3px #ffffff42,inset 0 -2px 6px #000b,0 2px 6px #000b;
+ text-shadow:0 1px 3px #000;
+}
+header button{border-radius:24px;padding:8px 11px;position:relative}
+sup{background:#bd1864;position:absolute;right:-2px;top:-2px;border-radius:20px;min-width:17px;padding:2px}
+.sr{position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px}
+.metal{flex:1;font-weight:700}
+.channels{margin:10px 0 16px;gap:7px;position:relative}
+.channels .metal{display:flex;align-items:center;justify-content:center;gap:6px;min-height:52px;padding:5px 1px;font-size:clamp(12px,3.55vw,18px);box-shadow:inset 0 1px 5px #fff6,inset 0 -5px 12px #008dff4d,0 2px 5px #008cff66}
+.channels .movies,.channels .live{box-shadow:inset 0 1px 5px #fff6,inset 0 -5px 12px #ff5b9145,0 2px 5px #ff508749}
+.channels .movies{background:linear-gradient(#683b54,#281526 49%,#130b17 60%,#512039) padding-box,linear-gradient(120deg,#ff80c3,white,#72415f,var(--accent),white) border-box}
+.channels svg{width:24px;height:24px;color:#d9ecff;filter:drop-shadow(0 1px 1px #000) drop-shadow(0 0 4px #49bfff)}
+.movies svg,.live svg{color:#ffe7f3;filter:drop-shadow(0 1px 1px #000) drop-shadow(0 0 4px var(--accent))}
+.line:has(#playlist){max-width:550px;margin:auto}
+#playlist{text-align:center;border-radius:28px;font-weight:650}
+.find{text-align:left;font-size:14px;font-weight:400;border-radius:28px;color:#e0e9fa;padding-left:17px;box-shadow:inset 0 2px 6px #000,0 2px 5px #008aff73}
+.find svg{margin-right:12px}
+h1{font-size:24px}
+.line h2{margin:12px 0;font-size:16px;text-shadow:0 1px 2px #000}
+.line:has(h2){border-top:1px solid #9ac6ef35;background:radial-gradient(ellipse 42% 3px at 66% 0%,var(--accent),transparent),radial-gradient(ellipse 38% 3px at 25% 0%,#6acbff,transparent)}
+.row{padding:0 1px 15px}
+.tile,.link,nav button{box-shadow:none}
+.tile{width:clamp(92px,24vw,145px)}
+.cover{height:auto;aspect-ratio:3/4;border:1px solid #d5d9ec99;box-shadow:inset 0 -2px 6px #ffa3db42}
+nav{border-top:1px solid #829bb6;padding:4px 6px 6px;background:linear-gradient(#182435,#070d19 42%,#02060f);box-shadow:0 -6px 15px #0008}
+nav button{border-radius:14px;min-height:56px;font-weight:550;font-size:clamp(10px,2.9vw,13px)}
+nav svg{display:block;margin:0 auto 3px}
+nav button.on,.grid button.on{background:radial-gradient(ellipse at 50% 105%,var(--accent),#452139 30%,#0a111d 85%) padding-box,linear-gradient(110deg,var(--accent),white,#7f809e,var(--accent)) border-box;color:white;box-shadow:0 0 8px #f86e9c66,inset 0 1px 6px #fff5}
+.swatches{grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:12px}
+.swatches button{padding:3px}
+.swatches span{display:grid;place-items:center;min-height:34px;border-radius:9px;color:#091327;text-shadow:0 1px 1px white;background:linear-gradient(135deg,#fff,var(--swatch) 40%,#0003 52%,var(--swatch) 70%,#fff),var(--swatch)}
+.banners{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.banners button{padding:5px;font-size:12px}
+.banners span{display:block;margin:7px 0 4px}
+@media(min-width:650px){.banners{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-height:500px) and (orientation:landscape){main[data-page=Home] .featured{max-height:40vh;width:auto;max-width:100%;margin:auto auto 10px}}
+.banners .pending{align-self:stretch;border-style:dashed;border-color:#67728b;color:#c7cfdf;background:#0a1322;box-shadow:none;cursor:default;transform:none;padding:10px 4px}
+.pending strong{display:block;color:#a6b0c1;font-size:20px;font-style:italic;letter-spacing:1px}
+.pending small{font-size:11px}
