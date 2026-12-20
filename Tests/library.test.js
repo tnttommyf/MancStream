@@ -47,6 +47,6 @@ test('playlist refresh preserves records across signed URL changes and rejects a
 })
 test('new seasons and sequels require an existing series or collection',()=>{
   const {additions}=require('../Web/library')
-  const xs=indexItems(['Eden S01E01','Eden S02E01','Eden S02E02','Film','Film II'].map((name,i)=>({name,kind:i<3?'series':'movies',meta:{collection:'Example'}})))
+  const xs=indexItems(['Eden S01E01','Eden S02E01','Eden S02E02','Film','Film II'].map((name,i)=>({id:String(i),name,kind:i<3?'series':'movies',meta:{collection:'Example'}})))
   assert.deepEqual(additions(xs,[xs[1],xs[2],xs[4]]),{n:3,episodes:2,seasons:1,sequels:1})
 })
