@@ -19,7 +19,8 @@ function indexItems(items){
   for(const [i,x] of items.entries()){
     x.index=i
     x.meta ||= {}
-    x.search=fold([x.name,x.group,x.meta.cast,x.meta.director].join(' '))
+    Object.assign(x,presentation(x))
+    x.search=fold([x.title,x.year,x.name,x.group,x.meta.cast,x.meta.director].join(' '))
     const m=x.kind==='series'&&x.name.match(/^(.*?)\s*[-–:]?\s*(?:s(\d+)\s*e|([0-9]+)x)(\d+)/i)
     x.show=m?m[1].trim():x.name
     x.season=m?Number(m[2]||m[3]):1
@@ -90,3 +91,28 @@ function additions(items,fresh){
     sequels:fresh.filter(x=>x.kind==='movies'&&collections.has(x.meta.collection)).length}
 }
 if(typeof module!=='undefined')module.exports.additions=additions
+
+// Keep provider names intact for reconciliation, EPG and playback.
+function presentation(x){
+  if(x.kind==='live')return {title:x.name,year:'',quality:''}
+  const raw=x.name.trim()
+  const quality=[]
+  let name=raw.replace(/\.(mkv|avi|mp4|m4v|mov|ts|m3u8|webm)$/i,'')
+    .replace(/[._]+/g,' ')
+    .replace(/\b(?:2160p?|1080[pi]?|720p?|480p|4k|uhd|full\s*hd|hdr10?\+?|hdr|web[ -]?(?:rip|dl)|blu[ -]?ray|b[rd]rip|dvdrip|hdtv|[xh][ -]?26[45]|hevc|avc|aac|dts|atmos)\b/gi,m=>{quality.push(m);return ' '})
+    .replace(/\[\s*\]|\(\s*\)/g,' ').replace(/\s*[-|:]\s*$/,'').trim()
+  const metadata=String(x.meta.year||x.meta.release||'').match(/^(?:19|20)\d{2}/)
+  const match=name.match(/\s+[([]?((?:19|20)\d{2})[)\]]?(?=\s*(?:$|S\d+E\d+))/i)
+  const year=metadata?.[0]||match?.[1]||''
+  if(match&&year===match[1])name=name.replace(match[0],' ')
+  return {title:name.replace(/\s+/g,' ').replace(/\s*[-|:]\s*$/,'').trim()||raw,year,quality:[...new Set(quality)].join(' · ')}
+}
+function matchingArt(rows,title,year,series){
+  const normal=s=>fold(s||'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+  const hits=rows.filter(r=>normal(series?r.artistName:r.trackName)===normal(title)
+    &&(!year||String(r.releaseDate||'').startsWith(year))
+    &&/^https:\/\/[a-z0-9.-]+\.mzstatic\.com\//i.test(r.artworkUrl100||''))
+  const artwork=new Set(hits.map(r=>r.artworkUrl100))
+  return artwork.size===1?[...artwork][0].replace('100x100bb','400x600bb'):''
+}
+if(typeof module!=='undefined')Object.assign(module.exports,{presentation,matchingArt})

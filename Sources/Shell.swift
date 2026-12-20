@@ -11,6 +11,8 @@ struct Shell: View {
     @State private var previews: [Channel] = []
     @State private var playing: Channel?
     @State private var detent: PresentationDetent = .large
+    @State private var playerTitle=""
+    @State private var playerStations:[Channel]=[]
     @State private var hasNext = false
     @State private var resume = 0.0
     @State private var german = false
@@ -67,6 +69,7 @@ struct Shell: View {
                     .replacingOccurrences(of:"{duration}",with:String(command["duration"] as? Int ?? 0))
                 guard let url = Playlist.webURL(expanded),url.scheme == "https" else { return }
                 german = command["de"] as? Bool ?? false
+                playerTitle="";playerStations=[]
                 previews = []; resume = 0; hasNext = false
                 playing = Channel(name:original.name,group:original.group,url:url,logo:nil)
             case "play":
@@ -75,14 +78,20 @@ struct Shell: View {
                 hasNext = command["next"] as? Bool ?? false
                 resume = command["position"] as? Double ?? 0
                 german = command["de"] as? Bool ?? false
-                playing = store.channels.first { $0.id == value }
+                guard let target=store.channel(value) else { return }
+                playerTitle=command["title"] as? String ?? ""
+                playerStations=target.category == .live ? store.channels.filter { $0.group==target.group && $0.category == .live } : []
+                playing=target
             case "seek":
                 if let p = command["seconds"] as? Double {
                     NotificationCenter.default.post(name:Notification.Name("MancSeek"),object:p)
                 }
             case "sync": NotificationCenter.default.post(name:Notification.Name("MancSync"),object:value)
             case "save": UserDefaults.standard.set(value,forKey:"v2.library")
-            case "clear": URLCache.shared.removeAllCachedResponses()
+            case "clear":
+                CatalogCache.clear()
+                URLCache.shared.removeAllCachedResponses()
+                web.configuration.websiteDataStore.removeData(ofTypes:[WKWebsiteDataTypeDiskCache,WKWebsiteDataTypeMemoryCache],modifiedSince:.distantPast,completionHandler:{})
             default: break
             }
         }
@@ -97,14 +106,17 @@ struct Shell: View {
             web.callAsyncJavaScript("window.importGuide(xml)",arguments:["xml":xml],in:nil,in:.page,completionHandler:nil)
         }
         .sheet(item:$playing) { item in
-            PlayerScreen(channel:item,resume:resume,german:german,hasNext:hasNext,swipe:{ delta in
+            PlayerScreen(channel:item,stations:playerStations,title:playerTitle,tuned:{ id in
+                let result = try? await web.callAsyncJavaScript("return window.tuned(id)",arguments:["id":id],in:nil,in:.page)
+                return result as? String ?? ""
+            },resume:resume,german:german,hasNext:hasNext,swipe:{ delta in
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
                     web.callAsyncJavaScript(delta == 0 ? "window.nextEpisode(id)" : "window.swipe(id,delta)",arguments:["id":item.id,"delta":delta],in:nil,in:.page,completionHandler:nil)
                 }
             },sample:{ p,running in
                 web.callAsyncJavaScript("window.sample(p,running)",arguments:["p":p,"running":running],in:nil,in:.page,completionHandler:nil)
-            }) { position,duration,ended in
-                web.callAsyncJavaScript("window.progress(id,p,d,end)",arguments:["id":item.id,"p":position,"d":duration,"end":ended],in:nil,in:.page,completionHandler:nil)
+            }) { currentID,position,duration,ended in
+                web.callAsyncJavaScript("window.progress(id,p,d,end)",arguments:["id":currentID,"p":position,"d":duration,"end":ended],in:nil,in:.page,completionHandler:nil)
             }
             .presentationDetents([.fraction(0.45),.large],selection:$detent)
             .presentationBackgroundInteraction(.enabled(upThrough:.fraction(0.45)))
@@ -146,6 +158,11 @@ struct Browser: UIViewRepresentable {
                 parent.web.callAsyncJavaScript("window.boot(data)",arguments:["data":UserDefaults.standard.string(forKey:"v2.library") ?? "{}"],in:nil,in:.page,completionHandler:nil)
                 store.restoreSelection()
                 sendLibrary()
+            } else if cmd["op"] as? String == "artwork",let key=cmd["value"] as? String,let title=cmd["title"] as? String {
+                Task {
+                    let rows=await Artwork.lookup(title,series:cmd["series"] as? Bool ?? false,de:cmd["de"] as? Bool ?? false)
+                    parent.web.callAsyncJavaScript("window.coverResult(key,rows)",arguments:["key":key,"rows":rows],in:nil,in:.page,completionHandler:nil)
+                }
             } else if cmd["op"] as? String == "check",let source=parent.store.selected {
                 if source.kind == .provider {
                     Task {
@@ -177,7 +194,8 @@ struct Browser: UIViewRepresentable {
                     if store.loading || store.error != nil { return }
                     for start in stride(from:0,to:channels.count,by:250) {
                         try Task.checkCancellation()
-                        let rows=channels[start..<min(start+250,channels.count)].map { item -> [String:Any] in
+                        let rows=channels[start..<min(start+250,channels.count)].enumerated().map { offset,item -> [String:Any] in
+                            store.remember(item,at:start+offset)
                             let id=item.id
                             let kind=item.category == .series ? "series" : item.category == .movies ? "movies" : "live"
                             return ["id":id,"name":item.name,"group":item.group,"logo":item.logo?.absoluteString ?? "",

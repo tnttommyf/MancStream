@@ -25,7 +25,15 @@ enum Vault {
 }
 @MainActor final class LibraryStore: ObservableObject {
     @Published private(set) var sources = Vault.load()
-    @Published var channels: [Channel] = []
+    private var indexes=[String:Int]()
+    @Published var channels: [Channel] = [] {
+        didSet { indexes.removeAll(keepingCapacity:true) }
+    }
+    func remember(_ item:Channel,at index:Int){ indexes[item.id]=index }
+    func channel(_ id:String)->Channel? {
+        if let n=indexes[id],channels.indices.contains(n),channels[n].id==id { return channels[n] }
+        return channels.first { $0.id==id }
+    }
     @Published var selected: Source?
     @Published var loading = false
     @Published var error: String?
@@ -136,7 +144,7 @@ enum Vault {
         }
         task = Task {
             do {
-                let items: [Channel]
+                var items: [Channel]
                 if source.kind == .provider {
                     let client = try Xtream(source)
                     items = try await client.catalogue { stage in
@@ -145,6 +153,7 @@ enum Vault {
                         }
                     }
                     guard generation == request else { return }
+                    CatalogCache.restore(source,into:&items)
                     providerWarning = client.warning
                     account = client.account
                 } else { items = try await Self.fetch(source,file:localURL(source)) }
@@ -168,8 +177,11 @@ enum Vault {
             do {
                 let episodes=try await Xtream(source).episodes(parent)
                 guard generation==request else { return }
+                channels.removeAll { $0.meta["parentID"] == id }
                 var existing=Set(channels.map(\.id))
                 channels.append(contentsOf:episodes.filter { existing.insert($0.id).inserted })
+                let snapshot=channels
+                Task.detached(priority:.utility) { CatalogCache.save(snapshot,source:source) }
             } catch {
                 guard generation==request else { return }
                 providerError=XCFailure.reason(error)

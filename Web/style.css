@@ -88,3 +88,8 @@ main[data-page=preset] label{line-height:1.55}
 #plainWarning:not([hidden]){display:flex;align-items:center;gap:12px;color:#ffcfaa;padding:10px 0}
 #allowPlain{width:24px;min-width:24px;accent-color:var(--accent)}
 #problem{color:#ffbcab}
+[data-resume],[data-resume] *{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.resume-menu{width:min(92vw,420px);background:#0b1528;color:#fff;border:1px solid var(--accent);border-radius:18px}
+.resume-menu::backdrop{background:#010512c9}
+.cover img:not([src]){visibility:hidden}
+.tile small{display:block;margin-top:3px}

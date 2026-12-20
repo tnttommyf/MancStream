@@ -47,6 +47,7 @@ window.library=data=>{
   itemMap=new Map(items.map(x=>[x.id,x]))
   book=state.books[lib.selected]??={records:{}}
   if(!lib.loading&&!lib.error&&items.length){
+    requestedSeries=""
     updated=Date.now()
     const fresh=reconcile(book,items.filter(x=>!x.meta.parentID))
     if(fresh.length&&!lib.warning){
@@ -88,15 +89,16 @@ window.nextEpisode=id=>{const next=following(itemMap.get(id));if(next)play(next)
 function play(x){
   lastSample=null
   if(autoNext)cancel()
-  patch(x,{time:Date.now(),done:x.kind==='live'?false:rec(x).done});save()
-  send('play',x.id,{next:!!following(x),intro:Number(x.meta.intro)||0,recap:Number(x.meta.recap)||0,position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
+  patch(x,{time:Date.now(),hidden:false,done:false});deferSave()
+  send('play',x.id,{title:x.title,programme:x.kind==='live'?nowPlaying(x.id):'',next:!!following(x),intro:Number(x.meta.intro)||0,recap:Number(x.meta.recap)||0,position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
 }
 function go(next,p,reset=false){
   if(page==='list'||page==='kind')send('preview','',{ids:[]})
   if(reset)stack=[]
   else stack.push([page,param,filter,limit,scrollY])
+  if(next==='detail'){chosenSeason=null;requestedSeries=''}
   page=next;param=p;filter='';limit=60;draw();scrollTo(0,0)
-  if(page==='detail'&&itemMap.get(p)?.meta.seriesID&&!items.some(x=>x.meta.parentID===p))send('episodes',p)
+
 }
 window.backPage=()=>{
   send('preview','',{ids:[]})
@@ -106,19 +108,21 @@ window.backPage=()=>{
 function button(label,fn,cls=''){return '<button class="'+cls+'" data-action="'+(actions.push(fn)-1)+'">'+label+'</button>'}
 document.addEventListener('click',e=>{
   const b=e.target.closest('button')
+  if(b&&b.dataset.resume&&Date.now()<preventTapUntil)return
   if(b)actions[b.dataset.action]?.()
 })
-function image(x,cls=''){return /^https?:\/\//i.test(x.logo)?'<img loading="lazy" referrerpolicy="no-referrer" class="'+cls+'" src="'+esc(x.logo)+'" alt="">':'▷'}
-function tile(x){
+function tile(x,resume=false){
   const r=rec(x)
-  return button('<div class="cover">'+image(x)+'</div>'+(r.done?'✅ ':'')+(fav(x)?'★ ':'')+esc(x.name)+(r.position&&r.duration?'<progress value="'+r.position+'" max="'+r.duration+'"></progress>':''),()=>go('detail',x.id),'tile')
+  const label=esc(x.title)+(x.year?'<small>'+esc(x.year)+'</small>':'')
+  const markup=button('<div class="cover">'+image(x)+'</div>'+(r.done?'✅ ':'')+(fav(x)?'★ ':'')+label+(r.position&&r.duration?'<progress value="'+r.position+'" max="'+r.duration+'"></progress>':''),()=>go('detail',x.id),'tile')
+  return resume?markup.replace('<button ','<button data-resume="'+esc(x.id)+'" '):markup
 }
 function grid(xs){
-  return '<div class="grid">'+xs.slice(0,limit).map(tile).join('')+'</div>'+(xs.length>limit?button(t('More','Mehr'),()=>{limit+=60;draw()},'wide'):'')+(!xs.length?'<p>'+t('No entries','Keine Einträge')+'</p>':'')
+  return '<div class="grid">'+xs.slice(0,limit).map(x=>tile(x,page==='list'&&param.resume)).join('')+'</div>'+(xs.length>limit?button(t('More','Mehr'),()=>{limit+=60;draw()},'wide'):'')+(!xs.length?'<p>'+t('No entries','Keine Einträge')+'</p>':'')
 }
-function shelf(title,xs,category=false){
+function shelf(title,xs,category=false,resume=false){
   if(!xs.length)return ''
-  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>{go('list',{title,ids:xs.map(x=>x.id)});if(category&&xs[0].kind==='live')preview(xs,1)},'link')+'</div><div class="row">'+xs.slice(0,16).map(tile).join('')+'</div>'
+  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>{go('list',{title,resume,ids:xs.map(x=>x.id)});if(category&&xs[0].kind==='live')preview(xs,1)},'link')+'</div><div class="row">'+xs.slice(0,16).map(x=>tile(x,resume)).join('')+'</div>'
 }
 function picker(){
   return '<div class="line">'+(lib.sources.length?'<select id="playlist">'+lib.sources.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===lib.selected?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>'+button('↻',()=>send('update',lib.selected)):button(t('Add playlist','Playlist hinzufügen'),()=>go('settings',0),'wide metal'))+button('＋',()=>go('settings',0))+'</div>'
@@ -129,10 +133,10 @@ function home(){
   return bannerImage(state.banner,'featured')+presetBar()+picker()+
     button(icon('search')+t('Search Movies, Series, Live TV…','Filme, Serien, Live TV suchen…'),()=>go('search'),'wide find')+
     '<section class="channels">'+['live','movies','series'].map(k=>button(icon(k)+kinds()[k],()=>go('kind',k),'metal '+k)).join('')+'</section>'+
-    shelf(t('Continue Watching','Weiterschauen'),h.filter(x=>rec(x).position&&!watched(x)))+
+    shelf(t('Continue Watching','Weiterschauen'),h.filter(canResume),false,true)+
     shelf(t('New Movies','Neue Filme'),m)+shelf(t('New Series','Neue Serien'),unique(s,x=>x.show))+
     shelf(t('New Episodes','Neue Folgen'),s.filter(x=>!x.meta.seriesID))+
-    (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),suggested([...m,...s]))+(last?shelf(t('Because You Watched','Weil du das gesehen hast')+' · '+last.name,suggested(items,last)):''))+
+    (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),suggested([...m,...s]))+(last?shelf(t('Because You Watched','Weil du das gesehen hast')+' · '+last.title,suggested(items,last)):''))+
     shelf(t('Recently Watched Channels','Zuletzt gesehene Sender'),historyOf(l))+shelf(t('Favourite Channels','Lieblingssender'),l.filter(fav))+shelf(t('History','Verlauf'),h)
 }
 function search(xs){
@@ -154,16 +158,21 @@ function detail(){
   if(!x)return home()
   const m=x.meta
   const first=m.seriesID?episodes(x,items)[0]:x
-  let html=image(x,'detail')+'<h1>'+esc(x.name)+'</h1><b>'+esc([x.group,m.year,m.release].filter(Boolean).join(' · '))+'</b><p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>'+
+  let html=image(x,'detail')+'<h1>'+esc(x.title)+'</h1><b>'+esc([x.group,x.year,x.quality,m.release!==x.year?m.release:''].filter(Boolean).join(' · '))+'</b><p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>'+
     (first?button('▶ '+(rec(first).position?t('Resume','Fortsetzen'):t('Play','Abspielen')),()=>play(first),'wide metal'):
-      lib.loading?'':button(t('Load episodes','Folgen laden'),()=>send('episodes',x.id),'wide'))+
+      lib.loading||lib.error?'':'<progress></progress>')+
     button((fav(x)?'★ ':'☆ ')+(x.kind==='live'?t('Favourite','Favorit'):tabs()[1]),()=>{patch(x,{fav:!fav(x)});save();draw()})
   if(x.meta.trailer)html+=button('Trailer',()=>send('extra',x.id,{de:!!state.de}))
   if(x.kind==='live')html+=epg(x,true)+catchup(x)+button(t('TV Guide','TV-Programm'),()=>go('guide'),'wide')
   if(x.kind!=='live')html+=button(watched(x)?'✅ '+t('Watched','Gesehen'):t('Unwatched','Ungesehen'),()=>{patch(x,{done:!watched(x),position:0});save();draw()})
   if(x.kind==='series'){
     const eps=episodes(x,items)
-    for(const n of new Set(eps.map(e=>e.season))){
+    const seasons=[...new Set(eps.map(e=>e.season))]
+    if(seasons.length){
+      if(!seasons.includes(chosenSeason))chosenSeason=x.meta.parentID?x.season:seasons[0]
+      html+='<select id="season">'+seasons.map(n=>'<option value="'+n+'" '+(n===chosenSeason?'selected':'')+'>'+t('Season ','Staffel ')+n+'</option>').join('')+'</select>'
+    }
+    for(const n of seasons.filter(n=>n===chosenSeason)){
       const season=eps.filter(e=>e.season===n),count=season.filter(watched).length
       html+=shelf(t('Season ','Staffel ')+n+' · '+count+'/'+season.length,season)+
         '<progress value="'+count+'" max="'+season.length+'"></progress>'+
@@ -216,7 +225,7 @@ function content(){
     case 'kind':return catalogue()
     case 'search':return search(items)
     case 'list':{
-      const xs=param.ids.map(id=>itemMap.get(id)).filter(Boolean)
+      const xs=param.ids.map(id=>itemMap.get(id)).filter(x=>x&&(!param.resume||canResume(x)))
       if(xs.length&&xs.every(x=>x.kind==='live'))return liveList(xs)
       return '<h1>'+esc(param.title)+'</h1>'+search(xs)
     }
@@ -236,14 +245,17 @@ function draw(){
   main.innerHTML=topBar()+
     importStatus()+
     (autoNext?button(t('Next episode','Nächste Folge')+' · '+seconds+' · '+t('Cancel','Abbrechen'),cancel,'wide'):'')+content()
+  observeCovers()
+  ensureEpisodes()
   nav.innerHTML=tabs().map((s,i)=>{
     const dest=['Home','watch','suggest','menu'][i]
-    return button(icon(dest)+s,()=>go(dest,null,true),page===dest?'on':'')
+    return button(icon(dest.toLowerCase())+s,()=>go(dest,null,true),page===dest?'on':'')
   }).join('')
 }
 document.addEventListener('change',e=>{
   const v=e.target.value
   switch(e.target.id){
+    case 'season':chosenSeason=Number(v);draw();break
     case 'playlist':send('open',v);go('Home',null,true);break
     case 'kind':document.querySelector('#auth').hidden=v!=='provider';break
     case 'interval':set('hours',Number(v));break

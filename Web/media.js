@@ -1,0 +1,128 @@
+'use strict'
+let chosenSeason=null,requestedSeries='',pressTimer,origin,preventTapUntil=0
+const coverQueue=new Map(),unavailable=new Set()
+let activeCover,coverTimeout
+function image(x,cls=''){
+  const parent=itemMap.get(x.meta.parentID)||x
+  const src=[x.logo,parent.logo,book.covers?.[parent.id]].find(s=>/^https?:\/\//i.test(s)&&!unavailable.has(s))
+  if(!src&&x.kind==='live')return '▷'
+  return '<img decoding="async" loading="lazy" referrerpolicy="no-referrer" class="'+cls+'" data-cover="'+esc(parent.id)+'" '+(src?'src="'+esc(src)+'"':'')+' alt="">'
+}
+function observeCovers(){
+  observer.disconnect()
+  for(const img of document.querySelectorAll('img[data-cover]:not([src])'))observer.observe(img)
+}
+const observer=new IntersectionObserver(entries=>{
+  for(const entry of entries)if(entry.isIntersecting){
+    observer.unobserve(entry.target)
+    queueCover(entry.target)
+  }
+},{rootMargin:'120px'})
+document.addEventListener('error',event=>{
+  const img=event.target
+  if(!img.dataset?.cover)return
+  unavailable.add(img.src)
+  img.removeAttribute('src')
+  observer.observe(img)
+},true)
+function queueCover(img){
+  const x=itemMap.get(img.dataset.cover)
+  if(!x||x.kind==='live'||!img.isConnected)return
+  const cached=book.covers?.[x.id]
+  if(cached&&!unavailable.has(cached)){img.src=cached;return}
+  const key=lib.selected+'|'+x.id
+  if(unavailable.has(key)||activeCover?.key===key)return
+  const title=x.kind==='series'?x.title.replace(/\s*[-:]?\s*S\d+E\d+.*$/i,'').trim():x.title
+  if(title.length<2||title.length>160||/https?:|@|[?=&/]/i.test(title))return
+  coverQueue.set(key,{key,id:x.id,title,year:x.year,series:x.kind==='series',source:lib.selected,img})
+  pumpCovers()
+}
+function pumpCovers(){
+  if(activeCover)return
+  while(coverQueue.size){
+    const req=coverQueue.values().next().value
+    coverQueue.delete(req.key)
+    if(!req.img.isConnected||req.source!==lib.selected)continue
+    activeCover=req
+    coverTimeout=setTimeout(()=>window.coverResult(req.key,[]),10000)
+    send('artwork',req.key,{title:req.title,series:req.series,de:!!state.de})
+    break
+  }
+}
+window.coverResult=(key,rows)=>{
+  if(activeCover?.key!==key)return
+  clearTimeout(coverTimeout)
+  const {source,title,year,series,id}=activeCover
+  if(lib.selected===source){
+    const url=matchingArt(rows,title,year,series)
+    if(url&&!unavailable.has(url)){
+      book.covers||={}
+      book.covers[id]=url
+      if(Object.keys(book.covers).length>600)delete book.covers[Object.keys(book.covers)[0]]
+      for(const img of document.querySelectorAll('img[data-cover]'))if(img.dataset.cover===id&&!img.hasAttribute('src'))img.src=url
+      deferSave()
+    }else unavailable.add(key)
+  }
+  setTimeout(()=>{activeCover=null;pumpCovers()},3100)
+}
+let saveTimer
+function deferSave(){clearTimeout(saveTimer);saveTimer=setTimeout(save,300)}
+function canResume(x){return x.kind!=='live'&&rec(x).position>0&&!watched(x)&&!rec(x).hidden}
+function showActions(target){
+  const x=itemMap.get(target.dataset.resume)
+  if(!x||!canResume(x)||!target.isConnected)return
+  preventTapUntil=Date.now()+450
+  const modal=document.createElement('dialog')
+  modal.className='resume-menu'
+  const action=(title,fn)=>{
+    const b=document.createElement('button')
+    b.className='wide';b.textContent=title
+    b.onclick=()=>{modal.close();fn()}
+    modal.append(b)
+  }
+  const heading=document.createElement('h2')
+  heading.textContent=x.title
+  modal.append(heading)
+  action(t('Continue watching','Weiterschauen'),()=>play(x))
+  action(t('Play from beginning','Von Anfang an abspielen'),()=>{patch(x,{position:0,done:false});play(x)})
+  action(t('Mark as watched','Als gesehen markieren'),()=>{patch(x,{done:true,position:0});save();draw()})
+  action(t('Remove from Continue Watching','Aus „Weiterschauen“ entfernen'),()=>{patch(x,{hidden:true});save();draw()})
+  action(t('Cancel','Abbrechen'),()=>{})
+  modal.onclose=()=>modal.remove()
+  document.body.append(modal)
+  modal.showModal()
+}
+document.addEventListener('pointerdown',e=>{
+  clearTimeout(pressTimer)
+  const target=e.target.closest('[data-resume]')
+  if(!target||!e.isPrimary||e.button!==0)return
+  origin=[e.clientX,e.clientY]
+  pressTimer=setTimeout(()=>showActions(target),550)
+})
+document.addEventListener('pointermove',e=>{
+  if(origin&&Math.hypot(e.clientX-origin[0],e.clientY-origin[1])>9)clearTimeout(pressTimer)
+})
+for(const type of ['pointerup','pointercancel','scroll'])document.addEventListener(type,()=>{clearTimeout(pressTimer);origin=null},true)
+document.addEventListener('contextmenu',e=>{
+  const target=e.target.closest('[data-resume]')
+  if(target){e.preventDefault();clearTimeout(pressTimer);if(!document.querySelector('.resume-menu'))showActions(target)}
+})
+function ensureEpisodes(){
+  const item=page==='detail'&&itemMap.get(param)
+  if(!item?.meta.seriesID||lib.loading||items.some(x=>x.meta.parentID===item.id))return
+  const key=lib.selected+'|'+item.id
+  if(requestedSeries===key)return
+  requestedSeries=key
+  send('episodes',item.id)
+}
+function nowPlaying(id){
+  const x=itemMap.get(id)
+  if(!x)return ''
+  const time=Date.now()
+  return programmes(x).find(p=>p.start<=time&&p.end>time)?.title||''
+}
+window.tuned=id=>{
+  const x=itemMap.get(id)
+  if(x){patch(x,{time:Date.now()});deferSave()}
+  return nowPlaying(id)
+}

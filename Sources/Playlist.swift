@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-struct Channel: Identifiable, Hashable {
+struct Channel: Identifiable, Hashable, Codable {
     let name: String
     let group: String
     let url: URL

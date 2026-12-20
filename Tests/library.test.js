@@ -50,3 +50,18 @@ test('new seasons and sequels require an existing series or collection',()=>{
   const xs=indexItems(['Eden S01E01','Eden S02E01','Eden S02E02','Film','Film II'].map((name,i)=>({id:String(i),name,kind:i<3?'series':'movies',meta:{collection:'Example'}})))
   assert.deepEqual(additions(xs,[xs[1],xs[2],xs[4]]),{n:3,episodes:2,seasons:1,sequels:1})
 })
+test('clean display titles do not alter identity or titles that are years',()=>{
+  const {presentation}=require('../Web/library')
+  const x={name:'A.Film.(2024).1080p.WEBRip.mkv',kind:'movies',meta:{}}
+  assert.deepEqual(presentation(x),{title:'A Film',year:'2024',quality:'1080p · WEBRip'})
+  assert.equal(x.name,'A.Film.(2024).1080p.WEBRip.mkv')
+  assert.equal(presentation({...x,name:'1917.mp4'}).title,'1917')
+  assert.equal(presentation({...x,kind:'live'}).title,x.name)
+})
+test('metadata fallback rejects ambiguous covers and mismatched years',()=>{
+  const {matchingArt}=require('../Web/library')
+  const a={trackName:'River',releaseDate:'2001-02-01',artworkUrl100:'https://is1.mzstatic.com/image/100x100bb.jpg'}
+  assert.equal(matchingArt([a],'River','2002',false),'')
+  assert.equal(matchingArt([a,{...a,artworkUrl100:'https://is1.mzstatic.com/other.jpg'}],'River','',false),'')
+  assert.match(matchingArt([a],'River','2001',false),/400x600bb/)
+})

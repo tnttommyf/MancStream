@@ -83,7 +83,7 @@ async function backup(restore){
         if(!r)continue
         records[x.id]={}
         for(const k of ['time','duration','position','seconds','added'])if(Number.isFinite(r[k]))records[x.id][k]=r[k]
-        for(const k of ['done','fav'])if(typeof r[k]==='boolean')records[x.id][k]=r[k]
+        for(const k of ['done','fav','hidden'])if(typeof r[k]==='boolean')records[x.id][k]=r[k]
       }
       book.records={...book.records,...records};save()
       document.querySelector('#result').textContent='✓ '+Object.keys(records).length
@@ -94,7 +94,7 @@ async function backup(restore){
   }catch{document.querySelector('#result').textContent=t('Check password, backup and device encryption support','Passwort, Backup und Geräteunterstützung prüfen')}
 }
 function storage(){
-  return button(t('Clear cache','Cache leeren'),()=>send('clear'),'wide')+'<p>'+t('Current playlist history, progress and favourites. Copy the encrypted text to a safe place. Restore merges matching entries.','Verlauf, Fortschritt und Favoriten der aktuellen Playlist. Verschlüsselten Text sicher kopieren. Wiederherstellung führt passende Einträge zusammen.')+'</p>'+
+  return button(t('Clear cache','Cache leeren'),()=>{for(const entry of Object.values(state.books))delete entry.covers;unavailable.clear();save();send('clear')},'wide')+'<p>'+t('Current playlist history, progress and favourites. Copy the encrypted text to a safe place. Restore merges matching entries.','Verlauf, Fortschritt und Favoriten der aktuellen Playlist. Verschlüsselten Text sicher kopieren. Wiederherstellung führt passende Einträge zusammen.')+'</p>'+
     '<input id="secret" type="password" placeholder="'+t('Password (10+ characters)','Passwort (ab 10 Zeichen)')+'"><textarea id="archive" class="wide" rows="6"></textarea><p id="result"></p>'+
     button('Backup',()=>backup(false))+button(t('Restore','Wiederherstellen'),()=>backup(true))+
     '<h2>Sync</h2><input id="syncURL" placeholder="wss://…/sync"><p>'+t("Use a unique random passphrase (16+ characters). Upload replaces the remote snapshot for 24 hours.","Einmaliges zufälliges Passwort verwenden (ab 16 Zeichen). Upload ersetzt den Stand auf dem Server für 24 Stunden.")+'</p>'+button(t("Upload","Senden"),()=>syncData(true))+button(t("Download","Empfangen"),()=>syncData(false))

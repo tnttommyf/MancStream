@@ -134,6 +134,65 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             runOnUiThread(()->js("window.connectionResult("+JSONObject.quote(id)+","+JSONObject.quote(status)+")"));
         });
     }
+    final ExecutorService artwork=Executors.newSingleThreadExecutor();
+    void artwork(JSONObject request)throws Exception{
+        String title=request.getString("title"),key=request.getString("value");
+        if(title.length()>160)return;
+        String endpoint="https://itunes.apple.com/search?term="+android.net.Uri.encode(title)
+            +"&country="+(request.optBoolean("de")?"DE":"GB")+"&entity="+(request.optBoolean("series")?"tvSeason":"movie")+"&limit=10";
+        artwork.execute(()->{
+            JSONArray results=new JSONArray();
+            try{
+                HttpURLConnection c=(HttpURLConnection)new URL(endpoint).openConnection();
+                c.setConnectTimeout(4000);c.setReadTimeout(4000);
+                try{
+                    JSONArray rows=new JSONObject(new String(limited(c.getInputStream()),"UTF-8")).getJSONArray("results");
+                    for(int i=0;i<rows.length();i++){
+                        JSONObject entry=new JSONObject();
+                        for(String field:new String[]{"artistName","trackName","releaseDate","artworkUrl100"})
+                            entry.put(field,rows.getJSONObject(i).optString(field));
+                        results.put(entry);
+                    }
+                }finally{c.disconnect();}
+            }catch(Exception ignored){}
+            runOnUiThread(()->{if(!isDestroyed())js("window.coverResult("+JSONObject.quote(key)+","+results+")");});
+        });
+    }
+    File episodeFile(JSONObject source)throws Exception{
+        String key=source.optString("id")+"|"+source.getString("value")+"|"+source.getString("user")+"|"+source.getString("pass");
+        byte[] digest=MessageDigest.getInstance("SHA-256").digest(key.getBytes("UTF-8"));
+        return new File(getCacheDir(),"episodes-"+Base64.encodeToString(digest,Base64.URL_SAFE|Base64.NO_WRAP));
+    }
+    void cacheEpisodes(JSONObject source,JSONArray rows,Map<String,String> urls){
+        try{
+            JSONArray cache=new JSONArray();
+            for(int i=0;i<rows.length();i++){
+                JSONObject x=rows.getJSONObject(i);
+                if(x.getJSONObject("meta").has("parentID"))
+                    cache.put(new JSONObject().put("entry",x).put("url",urls.get(x.getString("id"))));
+            }
+            seal(episodeFile(source),cache.toString().getBytes("UTF-8"));
+        }catch(Exception ignored){}
+    }
+    void restoreEpisodes(JSONObject source,JSONArray list,Map<String,String> urls){
+        try{
+            File file=episodeFile(source);
+            if(!file.exists())return;
+            HashSet<String> shows=new HashSet<>();
+            for(int i=0;i<list.length();i++){
+                JSONObject x=list.getJSONObject(i);
+                if(x.getJSONObject("meta").has("seriesID"))shows.add(x.getString("id"));
+            }
+            JSONArray cache=new JSONArray(new String(read(file),"UTF-8"));
+            for(int i=0;i<cache.length();i++){
+                JSONObject row=cache.getJSONObject(i),x=row.getJSONObject("entry");
+                if(shows.contains(x.getJSONObject("meta").getString("parentID"))){
+                    list.put(x);
+                    urls.put(x.getString("id"),row.getString("url"));
+                }
+            }
+        }catch(Exception ignored){}
+    }
     void expand(String key)throws Exception{
         JSONObject source=sources.optJSONObject(selected);
         if(source==null||!"provider".equals(source.optString("kind")))return;
@@ -148,11 +207,20 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     JSONArray episodes=new Xtream(source).episodes(parent,urls);
                     runOnUiThread(()->{
                         if(token!=generation)return;
+                        JSONArray next=new JSONArray();
+                        for(int n=0;n<items.length();n++){
+                            JSONObject row=items.optJSONObject(n);
+                            if(key.equals(row.optJSONObject("meta").optString("parentID")))streams.remove(row.optString("id"));
+                            else next.put(row);
+                        }
+                        items=next;
                         for(int n=0;n<episodes.length();n++){
                             JSONObject ep=episodes.optJSONObject(n);
                             if(!streams.containsKey(ep.optString("id")))items.put(ep);
                         }
                         streams.putAll(urls);publish(false,false);
+                        Map<String,String> snapshot=new HashMap<>(streams);
+                        io.execute(()->cacheEpisodes(source,next,snapshot));
                     });
                 }catch(Exception e){runOnUiThread(()->{if(token==generation){reason=Xtream.reason(e);publish(false,true);}});}
             });
@@ -187,7 +255,12 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 sources.remove(value);saveVault();file(value).delete();
                 open(value.equals(selected)?"":selected);break;
             case "open":case "update":open(value);break;
-            case "clear":web.clearCache(true);break;
+            case "artwork":artwork(o);break;
+            case "clear":
+                web.clearCache(true);
+                File[] files=getCacheDir().listFiles((folder,name)->name.startsWith("episodes-"));
+                if(files!=null)for(File f:files)f.delete();
+                break;
             case "check":check();break;
             case "episodes":expand(value);break;
             case "preview":preview(o.getJSONArray("ids"));break;
@@ -283,6 +356,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     runOnUiThread(()->{if(token==generation){stage=action;publish(true,false);}});
                 }):load(source,id,urls);
                 if(list.length()==0)throw new Xtream.Failure("empty");
+                if(provider)restoreEpisodes(source,list,urls);
                 runOnUiThread(()->{
                     if(token!=generation)return;
                     if(client!=null){accountData=client.account;warning=client.warning;}
@@ -559,5 +633,5 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
     @Override public void onBackPressed(){if(player!=null)stopVideo(false);else js("window.backPage()");}
-    @Override protected void onDestroy(){if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();artwork.shutdownNow();web.destroy();super.onDestroy();}
 }

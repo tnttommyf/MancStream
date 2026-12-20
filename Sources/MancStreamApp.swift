@@ -47,7 +47,7 @@ struct MainView: View {
         .fileImporter(isPresented:$importing,allowedContentTypes:[.data],allowsMultipleSelection:false) { result in
             if case .success(let files) = result, let file = files.first { store.importFile(file); tab=0 }
         }
-        .fullScreenCover(item:$playing) { channel in PlayerScreen(channel:channel) }
+        .fullScreenCover(item:$playing) { channel in PlayerScreen(channel:channel,stations:channel.category == .live ? store.channels.filter{$0.category == .live && $0.group == channel.group} : []) }
         .task {
             if !started { started = true; store.restoreSelection() }
         }
