@@ -11,9 +11,12 @@ function closeWord(a,b){
     (a[i]===b[i+1]&&a[i+1]===b[i]&&a.slice(i+2)===b.slice(i+2))
 }
 function match(item,q){
-  const txt=item.search
-  return fold(q).trim().split(/\s+/).every(word=>txt.includes(word)||
-    word.length>=4&&txt.split(/[^a-z0-9]+/).some(w=>closeWord(w,word)))
+  return matcher(q)(item)
+}
+function matcher(q){
+  const terms=fold(q).trim().split(/\s+/)
+  return item=>{const txt=item.search;return terms.every(word=>txt.includes(word)||
+    word.length>=4&&txt.split(/[^a-z0-9]+/).some(w=>closeWord(w,word)))}
 }
 function indexItems(items){
   for(const [i,x] of items.entries()){

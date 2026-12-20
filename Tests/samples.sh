@@ -18,3 +18,5 @@ ffmpeg -loglevel error -y -f lavfi -i color=navy:s=128x96:r=25:d=2 -c:v mpeg2vid
 for pair in aac:m4a ac3:ac3 eac3:eac3 dca:dts libmp3lame:mp3 libopus:opus; do
  ffmpeg -loglevel error -y -f lavfi -i sine=duration=2:sample_rate=48000 -ac 2 -c:a "${pair%:*}" -strict -2 "tone.${pair#*:}"
 done
+video flv legacy.flv
+ffmpeg -loglevel error -y -f lavfi -i sine=duration=2 -c:a flac tone.flac

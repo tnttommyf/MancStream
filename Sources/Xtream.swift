@@ -18,6 +18,11 @@ struct XCFailure: Error {
 }
 
 private final class ProviderRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session:URLSession,task:URLSessionTask,didFinishCollecting metrics:URLSessionTaskMetrics){
+        if let m=metrics.transactionMetrics.first,let a=m.requestStartDate,let b=m.responseStartDate {
+            UserDefaults.standard.set(Int(b.timeIntervalSince(a)*1000),forKey:"ms.apiFirstByte")
+        }
+    }
     func urlSession(_ session: URLSession,task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,completionHandler: @escaping (URLRequest?) -> Void) {
@@ -65,6 +70,8 @@ final class Xtream {
     deinit { session.invalidateAndCancel() }
 
     private func request(_ action:String = "") async throws -> Data {
+        let began=Date()
+        defer {UserDefaults.standard.set(Int(Date().timeIntervalSince(began)*1000),forKey:"ms.api")}
         try Task.checkCancellation()
         let query = action.isEmpty ? "" : "&action="+action
         guard let url = URL(string:root+"/player_api.php"+login+query) else { throw XCFailure("address") }
@@ -206,18 +213,39 @@ final class Xtream {
                 // Some panels return [] without an explicit category_id.
                 if before==output.count {
                     for id in groups.keys.filter(Self.valid).sorted() {
-                        try Task.checkCancellation()
+                        let began=Date()
+        defer {UserDefaults.standard.set(Int(Date().timeIntervalSince(began)*1000),forKey:"ms.api")}
+        try Task.checkCancellation()
                         let data=try await request(streams+"&category_id="+id)
                         try Self.rows(data,accept)
                     }
                 }
             } catch { warning=streams+":"+XCFailure.reason(error) }
-            try Task.checkCancellation()
+            let began=Date()
+        defer {UserDefaults.standard.set(Int(Date().timeIntervalSince(began)*1000),forKey:"ms.api")}
+        try Task.checkCancellation()
         }
         guard !output.isEmpty else { throw XCFailure(warning.isEmpty ? "empty" : warning) }
         return output
     }
     // Fetch extra provider information only after a failed VOD request.
+    func posterDetails(_ item:Channel) async throws ->([URL],String) {
+        let id=String(item.id.dropFirst("xc-movie-".count))
+        guard Self.valid(id) else {throw XCFailure("format")}
+        let data=try await request("get_vod_info&vod_id="+id)
+        guard let json=try JSONSerialization.jsonObject(with:data) as? Row else {throw XCFailure("format")}
+        let movie=json["movie_data"] as? Row ?? [:]
+        let info=json["info"] as? Row ?? [:]
+        let returned=Self.text(movie["stream_id"])
+        guard returned.isEmpty || returned==id else {throw XCFailure("format")}
+        var urls=[URL]()
+        for row in [movie,info] {
+            for field in ["stream_icon","cover","movie_image","cover_big"] {
+                if let url=artwork(row[field]),!urls.contains(url){urls.append(url)}
+            }
+        }
+        return (urls,Self.text(info["tmdb_id"] ?? info["tmdb"]))
+    }
     func recovery(_ item:Channel) async throws ->URL? {
         if item.id.hasPrefix("xc-movie-") {
             let id=String(item.id.dropFirst("xc-movie-".count))

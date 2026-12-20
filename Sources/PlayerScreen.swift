@@ -37,6 +37,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
+        context.coordinator.observe(controller)
         controller.showsPlaybackControls = true
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
@@ -56,6 +57,14 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     }
     @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
         let controls=FullScreenStations()
+        var readiness:NSKeyValueObservation?
+        func observe(_ controller:AVPlayerViewController){
+            var began=Date()
+            readiness=controller.observe(\.isReadyForDisplay,options:[.new]){ _,change in
+                if change.newValue==true {Timings.record("firstFrame",began)}
+                else {began=Date()}
+            }
+        }
         func playerViewController(_ controller:AVPlayerViewController,willBeginFullScreenPresentationWithAnimationCoordinator coordinator:UIViewControllerTransitionCoordinator){
             coordinator.animate(alongsideTransition:nil) { [weak self,weak controller] context in
                 if !context.isCancelled,let window=controller?.view.window { self?.controls.attach(to:window) }
@@ -76,6 +85,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
     private var url: URL
     @Published var decoder:KSMEPlayer?
+    var hasDecodedFrame:Bool {decoder?.videoOutput?.pixelBuffer != nil}
     var position:Double { decoder?.currentPlaybackTime ?? player.currentTime().seconds }
     var duration:Double { decoder?.duration ?? player.currentItem?.duration.seconds ?? 0 }
     var running:Bool {
@@ -91,6 +101,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         KSOptions.logger=SilentDecoderLog()
         let options=KSOptions()
         options.hardwareDecode=true
+        options.userAgent="MancStream/2.2.1"
         options.preferredForwardBufferDuration=1.5
         options.maxBufferDuration=16
         options.startPlayTime=max(0,from)
@@ -103,6 +114,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         engine.prepareToPlay()
         engine.play()
     }
+    private var waitingSince:Date?
     private var observation:NSKeyValueObservation?
     private var since:TimeInterval?
     private var stationID=""
@@ -110,6 +122,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     func track(_ id:String){
         flush(false)
         stationID=id
+        waitingSince=Date()
         if observation==nil {
             observation=player.observe(\.timeControlStatus,options:[.new]) { [weak self] _,change in
                 let running=change.newValue == .playing
@@ -119,6 +132,8 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         }
     }
     func flush(_ running:Bool,_ stamp:Double=ProcessInfo.processInfo.systemUptime){
+        if running,let began=waitingSince {Timings.record("buffer",began);waitingSince=nil}
+        if player.timeControlStatus == .waitingToPlayAtSpecifiedRate && waitingSince==nil {waitingSince=Date()}
         if let since,stamp>since { measure(stationID,stamp-since) }
         since=running ? stamp:nil
     }
@@ -171,6 +186,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         decoder?.shutdown()
         decoder=nil
         player.pause()
+        player.currentItem?.cancelPendingSeeks()
         // Disconnect the underlying live stream, rather than only muting it.
         player.replaceCurrentItem(with:nil)
         try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
@@ -319,7 +335,9 @@ struct PlayerScreen: View {
                 } else if event.startLocation.x < UIScreen.main.bounds.width/2 {
                     UIScreen.main.brightness = min(1,max(0.02,UIScreen.main.brightness-delta.height/250))
                 } else {
-                    session.player.volume = min(1,max(0,session.player.volume-Float(delta.height/250)))
+                    let volume=session.decoder?.playbackVolume ?? session.player.volume
+                    let next=min(1,max(0,volume-Float(delta.height/250)))
+                    if let engine=session.decoder {engine.playbackVolume=next}else{session.player.volume=next}
                 }
             })
     }

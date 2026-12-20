@@ -1,0 +1,18 @@
+  DecoderTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/DecoderTests.swift]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.mancstream.iptv.tests
+    dependencies:
+      - target: MancStream
+schemes:
+  DecoderCheck:
+    build:
+      targets:
+        MancStream: all
+        DecoderTests: [test]
+    test:
+      targets: [DecoderTests]

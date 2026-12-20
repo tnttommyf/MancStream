@@ -9,6 +9,8 @@ import Foundation
         precondition(items[0].group=="get_live_categories" && items[0].category == .live)
         precondition(items[0].logo?.path=="/logos/news.png" && items[0].url.port==8080)
         precondition(items[1].group=="get_vod_categories" && items[1].url.pathExtension=="mkv")
+        let details=try await client.posterDetails(items[1])
+        precondition(details.0.first?.path=="/poster.jpg" && details.1=="42")
         let recovered=try await client.recovery(items[1])
         precondition(recovered?.lastPathComponent=="1.mp4")
         precondition(recovered?.absoluteString.contains("/movie/a%2Bb%20%26/p%3F%2F%2B%23/")==true)

@@ -16,7 +16,11 @@ enum CatalogCache {
         var flags=URLResourceValues()
         flags.isExcludedFromBackup=true
         try dir.setResourceValues(flags)
-        try JSONEncoder().encode(snapshot).write(to:url,options:[.atomic,.completeFileProtection])
+        let encoder=JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let encoded=try encoder.encode(snapshot)
+        if let original=try? Data(contentsOf:url,options:.mappedIfSafe),original==encoded {return}
+        try encoded.write(to:url,options:[.atomic,.completeFileProtection])
     }
     static var folder: URL {
         FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("MancEpisodes")

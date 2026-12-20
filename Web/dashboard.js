@@ -149,7 +149,8 @@ function searchNow(q){
   document.querySelector('#browse').hidden=!!q
   if(!out.dataset.actions)out.dataset.actions=String(actions.length)
   actions.length=Number(out.dataset.actions)
-  const rows=q?items.filter(x=>(page==='Home'||x.kind===param)&&match(x,q)):[]
+  const check=matcher(q)
+  const rows=q?items.filter(x=>(page==='Home'||x.kind===param)&&check(x)):[]
   out.innerHTML=q?Object.entries(kinds()).map(([k,label])=>shelf(label,rows.filter(x=>x.kind===k))).join('')||t('No entries','Keine Einträge'):''
   observeCovers()
   return true

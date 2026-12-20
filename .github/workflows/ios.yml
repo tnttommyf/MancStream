@@ -47,4 +47,20 @@ jobs:
           trap 'kill $!' EXIT
           swiftc -parse-as-library Tests/PlaybackSmoke.swift -o /tmp/probe
           cd Tests/Media
-          /tmp/probe h264.* hevc.* av1.* vp* mpeg* wmv.* tone.* hls.m3u8
+          /tmp/probe h264.* hevc.* av1.* vp* mpeg* legacy.flv wmv.* tone.* hls.m3u8
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Exercise internal decoder against range server
+        run: |
+          cat Tests/simulator.yml >>project.yml
+          xcodegen generate
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for rows in json.load(sys.stdin)["devices"].values() for d in rows if d["name"].startswith("iPhone")))')
+          python3 Tests/samples.py &
+          trap 'kill $!' EXIT
+          xcodebuild -project MancStream.xcodeproj -scheme DecoderCheck -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test

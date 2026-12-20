@@ -4,7 +4,8 @@ const coverQueue=new Map(),unavailable=new Set()
 let activeCover,coverTimeout
 function image(x,cls=''){
   const parent=itemMap.get(x.meta.parentID)||x
-  const src=[x.logo,parent.logo,book.covers?.[parent.id]].find(s=>/^https?:\/\//i.test(s)&&!unavailable.has(s))
+  const src=ios&&x.kind!=='live'?null:[x.logo,parent.logo,book.covers?.[parent.id]].find(s=>/^https?:\/\//i.test(s)&&!unavailable.has(s))
+  if(ios&&x.kind!=='live')return '<img loading="lazy" decoding="async" class="'+cls+'" data-cover="'+esc(parent.id)+'" alt="">'
   if(!src&&x.kind==='live')return '<img src="logo.jpg" alt="">' 
   return '<img decoding="async" loading="lazy" referrerpolicy="no-referrer" class="'+cls+'" data-cover="'+esc(parent.id)+'" '+(src?'src="'+esc(src)+'"':'')+' alt="">'
 }
@@ -25,9 +26,41 @@ document.addEventListener('error',event=>{
   img.removeAttribute('src')
   observer.observe(img)
 },true)
+const posterTasks=new Map(),posterMemory=new Map(),missed=new Map()
+window.posterResult=(key,bytes)=>{
+  const task=posterTasks.get(key)
+  if(!task)return
+  clearTimeout(task.timer)
+  posterTasks.delete(key)
+  if(bytes){
+    const src='data:image/jpeg;base64,'+bytes
+    posterMemory.set(key,src)
+    if(posterMemory.size>80)posterMemory.delete(posterMemory.keys().next().value)
+    if(task.source===lib.selected)for(const img of document.querySelectorAll('img[data-cover]'))if(img.dataset.cover===task.id)img.src=src
+  }else missed.set(key,Date.now()+60000)
+  pumpPosters()
+}
+function pumpPosters(){
+  while(posterTasks.size<4&&coverQueue.size){
+    const task=coverQueue.values().next().value
+    const {key,id,img,source}=task
+    coverQueue.delete(key)
+    if(!img.isConnected||source!==lib.selected)continue
+    posterTasks.set(key,task)
+    task.timer=setTimeout(()=>posterResult(key,''),25000)
+    send('poster',id,{key,title:task.title,year:String(task.year||'')})
+  }
+}
 function queueCover(img){
   const x=itemMap.get(img.dataset.cover)
   if(!x||x.kind==='live'||!img.isConnected)return
+  if(ios){
+    const key=lib.selected+'|'+x.id+'|'+(x.logo||'')
+    if(posterMemory.has(key)){img.src=posterMemory.get(key);return}
+    if(posterTasks.has(key)||missed.get(key)>Date.now())return
+    coverQueue.set(key,{key,id:x.id,title:x.title,year:x.year,source:lib.selected,img})
+    pumpPosters();return
+  }
   const cached=book.covers?.[x.id]
   if(cached&&!unavailable.has(cached)){img.src=cached;return}
   const key=lib.selected+'|'+x.id

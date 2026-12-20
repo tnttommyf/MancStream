@@ -18,8 +18,10 @@ const kinds=()=>({movies:t('Movies','Filme'),series:t('Series','Serien'),live:'L
 const settings=()=>['Playlists',t('Colors & Design','Farben & Design'),t('Language','Sprache'),'Player','Live TV','Watch Together',t('Notifications','Mitteilungen'),t('Personalisation','Personalisierung'),t('Watch Statistics','Sehstatistik'),t('Storage & Backup','Speicher & Backup'),t('About','Über')]
 function save(){send('save',JSON.stringify(state))}
 function set(key,v){state[key]=v;save();draw()}
-function rec(x){return book.records[x.id]||{}}
-function patch(x,v){book.records[x.id]={...rec(x),...v}}
+const emptyRecord=Object.freeze({})
+function rec(x){return book.records[x.id]||emptyRecord}
+let homeIndex
+function patch(x,v){if(v.added)homeIndex=null;book.records[x.id]={...rec(x),...v}}
 function fav(x){return rec(x).fav??x.fav}
 function watched(x){return !!rec(x).done}
 function historyOf(xs){return xs.filter(x=>rec(x).time).sort((a,b)=>rec(b).time-rec(a).time)}
@@ -42,6 +44,7 @@ window.boot=data=>{
 }
 window.library=data=>{
   if(lib.selected!==data.selected&&autoNext)cancel()
+  homeIndex=null
   lib=data
   items=indexItems(lib.items)
   itemMap=new Map(items.map(x=>[x.id,x]))
@@ -53,6 +56,11 @@ window.library=data=>{
       for(const row of items)if(row.meta.parentID)loadedSeries.add(row.meta.parentID)
     }
     updated=Date.now()
+    if(lib.stage==='restore'&&book.counts&&book.ids?.length){
+      draw()
+      performance.mark('catalogue-visible')
+      return
+    }
     const previousIDs=book.ids
     const fresh=reconcile(book,items.filter(x=>!x.meta.parentID))
     const prior=book.shows?new Set(book.shows):null
@@ -138,7 +146,12 @@ function picker(){
   return '<div class="line">'+(lib.sources.length?'<select id="playlist">'+lib.sources.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===lib.selected?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>'+button('↻',()=>send('update',lib.selected)):button(t('Add playlist','Playlist hinzufügen'),()=>go('settings',0),'wide metal'))+button('＋',()=>go('settings',0))+'</div>'
 }
 function home(){
-  const m=recent(items.filter(x=>x.kind==='movies')),s=recent(items.filter(x=>x.kind==='series')),l=items.filter(x=>x.kind==='live')
+  if(!homeIndex||homeIndex.rows!==items){
+    const m=[],s=[],l=[]
+    for(const x of items)(x.kind==='movies'?m:x.kind==='series'?s:l).push(x)
+    homeIndex={rows:items,m:recent(m),s:recent(s),l}
+  }
+  const {m,s,l}=homeIndex
   const h=historyOf(items),last=h.find(x=>x.kind!=='live')
   return bannerImage(state.banner,'featured')+presetBar()+picker()+
     searchBox()+'<div id="browse">'+

@@ -91,7 +91,9 @@ struct Shell: View {
                 hasNext = command["next"] as? Bool ?? false
                 resume = command["position"] as? Double ?? 0
                 german = command["de"] as? Bool ?? false
-                guard let target=store.channel(value) else { return }
+                let began=Date()
+                guard let target=store.channel(value),target.meta["seriesID"]==nil else { return }
+                Timings.record("resolve",began)
                 playerTitle=command["title"] as? String ?? ""
                 favouriteIDs=command["favourites"] as? [String] ?? []
                 playerStations=target.category == .live ? store.channels.filter { $0.category == .live } : []
@@ -104,6 +106,7 @@ struct Shell: View {
             case "save": UserDefaults.standard.set(value,forKey:"v2.library")
             case "clear":
                 CatalogCache.clear()
+                try? FileManager.default.removeItem(at:Posters.directory)
                 URLCache.shared.removeAllCachedResponses()
                 web.configuration.websiteDataStore.removeData(ofTypes:[WKWebsiteDataTypeDiskCache,WKWebsiteDataTypeMemoryCache],modifiedSince:.distantPast,completionHandler:{})
             default: break
@@ -186,6 +189,15 @@ struct Browser: UIViewRepresentable {
                 SleepClock.shared.set(SleepClock.shared.deadline)
                 store.restoreSelection()
                 sendLibrary()
+            } else if cmd["op"] as? String == "poster",let id=cmd["value"] as? String,
+                      let key=cmd["key"] as? String,let source=parent.store.selected,
+                      let item=parent.store.channel(id) {
+                let title=cmd["title"] as? String ?? ""
+                let year=cmd["year"] as? String ?? ""
+                Task {
+                    let bytes=await Posters.load(item,source:source,title:title,year:year)
+                    parent.web.callAsyncJavaScript("window.posterResult(key,bytes)",arguments:["key":key,"bytes":bytes],in:nil,in:.page,completionHandler:nil)
+                }
             } else if cmd["op"] as? String == "artwork",let key=cmd["value"] as? String,let title=cmd["title"] as? String {
                 Task {
                     let rows=await Artwork.lookup(title,series:cmd["series"] as? Bool ?? false,de:cmd["de"] as? Bool ?? false)
@@ -202,6 +214,7 @@ struct Browser: UIViewRepresentable {
                 } else { parent.store.open(source,forceRefresh:true) }
             } else { parent.action(cmd) }
         }
+        private var launch:Date?=Date()
         var delivery:Task<Void,Never>?
         func sendLibrary() {
             delivery?.cancel()
@@ -222,9 +235,9 @@ struct Browser: UIViewRepresentable {
                 do {
                     _ = try await web.invoke("window.startBatch(data)",arguments:["data":state])
                     if store.loading || store.error != nil { return }
-                    for start in stride(from:0,to:channels.count,by:250) {
+                    for start in stride(from:0,to:channels.count,by:750) {
                         try Task.checkCancellation()
-                        let rows=channels[start..<min(start+250,channels.count)].enumerated().map { offset,item -> [String:Any] in
+                        let rows=channels[start..<min(start+750,channels.count)].enumerated().map { offset,item -> [String:Any] in
                             if parentID.isEmpty { store.remember(item,at:start+offset) }
                             let id=item.id
                             let kind=item.category == .series ? "series" : item.category == .movies ? "movies" : "live"
@@ -235,6 +248,7 @@ struct Browser: UIViewRepresentable {
                     }
                     try Task.checkCancellation()
                     _ = try await web.invoke("window.endBatch()",arguments:[:])
+                    if let launch {Timings.record("startup",launch);self.launch=nil}
                 } catch {
                     if !Task.isCancelled {
                         _ = try? await web.evaluateJavaScript("window.batchFailure()")
