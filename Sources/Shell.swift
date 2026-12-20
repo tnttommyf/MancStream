@@ -22,6 +22,7 @@ struct Shell: View {
     @State private var playing: Channel?
     @State private var detent: PresentationDetent = .large
     @State private var playerTitle=""
+    @State private var favouriteIDs:[String]=[]
     @State private var playerStations:[Channel]=[]
     @State private var hasNext = false
     @State private var resume = 0.0
@@ -40,6 +41,8 @@ struct Shell: View {
         Browser(web:web, store:store) { command in
             let value = command["value"] as? String ?? ""
             switch command["op"] as? String {
+            case "accent": UserDefaults.standard.set(value,forKey:"accent")
+            case "cancelSleep": SleepClock.shared.set(nil)
             case "file": guide = false; importing = true
             case "guide": guide = true; importing = true
             case "remind":
@@ -90,7 +93,8 @@ struct Shell: View {
                 german = command["de"] as? Bool ?? false
                 guard let target=store.channel(value) else { return }
                 playerTitle=command["title"] as? String ?? ""
-                playerStations=target.category == .live ? store.channels.filter { $0.group==target.group && $0.category == .live } : []
+                favouriteIDs=command["favourites"] as? [String] ?? []
+                playerStations=target.category == .live ? store.channels.filter { $0.category == .live } : []
                 playing=target
             case "seek":
                 if let p = command["seconds"] as? Double {
@@ -115,8 +119,14 @@ struct Shell: View {
                   size <= 50000000,let xml = try? String(contentsOf:file,encoding:.utf8) else { return }
             web.callAsyncJavaScript("window.importGuide(xml)",arguments:["xml":xml],in:nil,in:.page,completionHandler:nil)
         }
-        .sheet(item:$playing,onDismiss:{ web.evaluateJavaScript("window.playbackClosed()",completionHandler:nil) }) { item in
-            PlayerScreen(channel:item,stations:playerStations,title:playerTitle,tuned:{ id in
+        .onReceive(NotificationCenter.default.publisher(for:Notification.Name("SleepChange"))) { note in
+            let until=(note.object as? Date)?.timeIntervalSince1970 ?? 0
+            web.evaluateJavaScript("window.sleepChange(\(until*1000))",completionHandler:nil)
+        }
+        .fullScreenCover(item:$playing,onDismiss:{ web.evaluateJavaScript("window.playbackClosed()",completionHandler:nil) }) { item in
+            PlayerScreen(channel:item,stations:playerStations,favourites:favouriteIDs,measure:{ id,elapsed in
+                web.callAsyncJavaScript("window.listened(id,elapsed,stamp)",arguments:["id":id,"elapsed":elapsed,"stamp":Date().timeIntervalSince1970*1000],in:nil,in:.page,completionHandler:nil)
+            },title:playerTitle,tuned:{ id in
                 let result = try? await web.invoke("return window.tuned(id)",arguments:["id":id])
                 return result as? String ?? ""
             },resume:resume,german:german,hasNext:hasNext,swipe:{ delta in
@@ -128,9 +138,6 @@ struct Shell: View {
             }) { currentID,position,duration,ended in
                 web.callAsyncJavaScript("window.progress(id,p,d,end)",arguments:["id":currentID,"p":position,"d":duration,"end":ended],in:nil,in:.page,completionHandler:nil)
             }
-            .presentationDetents([.fraction(0.45),.large],selection:$detent)
-            .presentationBackgroundInteraction(.enabled(upThrough:.fraction(0.45)))
-            .presentationDragIndicator(.visible)
             .interactiveDismissDisabled()
         }
         .sheet(isPresented:$classic) { MainView().environmentObject(store) }
@@ -144,6 +151,8 @@ struct Browser: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context:Context) -> WKWebView {
         web.navigationDelegate = context.coordinator
+        web.scrollView.pinchGestureRecognizer?.isEnabled=false
+        web.scrollView.alwaysBounceHorizontal=false
         web.configuration.userContentController.add(context.coordinator,name:"native")
         let folder = Bundle.main.resourceURL!.appendingPathComponent("Web")
         web.loadFileURL(folder.appendingPathComponent("index.html"),allowingReadAccessTo:folder)
@@ -166,6 +175,7 @@ struct Browser: UIViewRepresentable {
                 let store = parent.store
                 token = store.objectWillChange.debounce(for:.milliseconds(100),scheduler:RunLoop.main).sink { [weak self] _ in self?.sendLibrary() }
                 parent.web.callAsyncJavaScript("window.boot(data)",arguments:["data":UserDefaults.standard.string(forKey:"v2.library") ?? "{}"],in:nil,in:.page,completionHandler:nil)
+                SleepClock.shared.set(SleepClock.shared.deadline)
                 store.restoreSelection()
                 sendLibrary()
             } else if cmd["op"] as? String == "artwork",let key=cmd["value"] as? String,let title=cmd["title"] as? String {
@@ -193,10 +203,12 @@ struct Browser: UIViewRepresentable {
                 ["id":source.id.uuidString,"name":source.name,"kind":source.kind.rawValue,
                  "address":LibraryStore.presetIDs.contains(source.id.uuidString) ? source.address : ""]
             }
-            let state:[String:Any] = ["sources":summaries,"selected":selected,"loading":store.loading,
+            let parentID=store.phase == "get_series_info" ? store.expandedParent : ""
+            let state:[String:Any] = ["parent":parentID,"sources":summaries,"selected":selected,"loading":store.loading,
                 "error":store.error != nil,"reason":store.providerError,"stage":store.phase,
                 "warning":store.providerWarning,"account":store.account]
-            let channels=store.channels, favorites=store.favorites
+            let channels=parentID.isEmpty ? store.channels : store.channels.filter{$0.meta["parentID"]==parentID}
+            let favorites=store.favorites
             let web=parent.web
             delivery=Task {
                 do {
@@ -205,7 +217,7 @@ struct Browser: UIViewRepresentable {
                     for start in stride(from:0,to:channels.count,by:250) {
                         try Task.checkCancellation()
                         let rows=channels[start..<min(start+250,channels.count)].enumerated().map { offset,item -> [String:Any] in
-                            store.remember(item,at:start+offset)
+                            if parentID.isEmpty { store.remember(item,at:start+offset) }
                             let id=item.id
                             let kind=item.category == .series ? "series" : item.category == .movies ? "movies" : "live"
                             return ["id":id,"name":item.name,"group":item.group,"logo":item.logo?.absoluteString ?? "",

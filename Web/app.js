@@ -48,6 +48,10 @@ window.library=data=>{
   book=state.books[lib.selected]??={records:{}}
   if(!lib.loading&&!lib.error&&items.length){
     requestedSeries=""
+    loadedSeries.clear()
+    if(lib.stage==='get_series_info'){
+      for(const row of items)if(row.meta.parentID)loadedSeries.add(row.meta.parentID)
+    }
     updated=Date.now()
     const fresh=reconcile(book,items.filter(x=>!x.meta.parentID))
     if(fresh.length&&!lib.warning){
@@ -157,7 +161,13 @@ function detail(){
   const x=items.find(a=>a.id===param)
   if(!x)return home()
   const m=x.meta
-  const first=m.seriesID?episodes(x,items)[0]:x
+  const eps=x.kind==='series'?episodes(x,items):[]
+  const seasons=[...new Set(eps.map(e=>e.season))]
+  if(seasons.length&&!seasons.includes(chosenSeason)){
+    chosenSeason=x.meta.parentID?x.season:historyOf(eps).find(canResume)?.season??seasons[0]
+  }
+  const inSeason=eps.filter(e=>e.season===chosenSeason)
+  const first=m.seriesID?(historyOf(inSeason).find(canResume)||inSeason[0]):x
   let html=image(x,'detail')+'<h1>'+esc(x.title)+'</h1><b>'+esc([x.group,x.year,x.quality,m.release!==x.year?m.release:''].filter(Boolean).join(' · '))+'</b><p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>'+
     (first?button('▶ '+(rec(first).position?t('Resume','Fortsetzen'):t('Play','Abspielen')),()=>play(first),'wide metal'):
       lib.loading||lib.error?'':'<progress></progress>')+
@@ -166,10 +176,7 @@ function detail(){
   if(x.kind==='live')html+=epg(x,true)+catchup(x)+button(t('TV Guide','TV-Programm'),()=>go('guide'),'wide')
   if(x.kind!=='live')html+=button(watched(x)?'✅ '+t('Watched','Gesehen'):t('Unwatched','Ungesehen'),()=>{patch(x,{done:!watched(x),position:0});save();draw()})
   if(x.kind==='series'){
-    const eps=episodes(x,items)
-    const seasons=[...new Set(eps.map(e=>e.season))]
     if(seasons.length){
-      if(!seasons.includes(chosenSeason))chosenSeason=x.meta.parentID?x.season:seasons[0]
       html+='<select id="season">'+seasons.map(n=>'<option value="'+n+'" '+(n===chosenSeason?'selected':'')+'>'+t('Season ','Staffel ')+n+'</option>').join('')+'</select>'
     }
     for(const n of seasons.filter(n=>n===chosenSeason)){
@@ -181,7 +188,7 @@ function detail(){
         })
     }
   }
-  return html+shelf(t('Similar titles','Ähnliche Titel'),suggested(items.filter(a=>a.kind===x.kind),x))
+  return html+shelf(t('Similar titles','Ähnliche Titel'),suggested(items.filter(a=>a.kind===x.kind&&!a.meta.parentID&&a.id!==x.meta.parentID),x))
 }
 const value=id=>document.getElementById(id)?.value||''
 function playlists(){

@@ -3,7 +3,30 @@ import AVKit
 import AVFoundation
 import Combine
 
-private let playerAccent = Color(red:0.18,green:0.87,blue:0.83)
+var playerAccent:Color {
+    let c=Int(UserDefaults.standard.string(forKey:"accent") ?? "2edfd4",radix:16) ?? 0x2edfd4
+    return Color(red:Double(c>>16)/255,green:Double((c>>8)&255)/255,blue:Double(c&255)/255)
+}
+@MainActor final class SleepClock:ObservableObject {
+    static let shared=SleepClock()
+    @Published var deadline=UserDefaults.standard.object(forKey:"sleepUntil") as? Date
+    weak var active:PlaybackSession?
+    private var alarm:Task<Void,Never>?
+    func set(_ date:Date?) {
+        deadline=date
+        UserDefaults.standard.set(date,forKey:"sleepUntil")
+        NotificationCenter.default.post(name:Notification.Name("SleepChange"),object:date)
+        alarm?.cancel()
+        guard let date else {return}
+        alarm=Task {
+            try? await Task.sleep(nanoseconds:UInt64(max(0,min(7200,date.timeIntervalSinceNow))*1e9))
+            if !Task.isCancelled { check() }
+        }
+    }
+    func check(){
+        if let deadline,deadline<=Date(){ active?.expire();set(nil) }
+    }
+}
 
 /// Real iOS playback controller with Apple's built-in Picture in Picture controls.
 struct NativeVideoPlayer: UIViewControllerRepresentable {
@@ -51,10 +74,28 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
 @MainActor final class PlaybackSession: ObservableObject {
     let player: AVPlayer
     private var url: URL
-    @Published private(set) var deadline: Date?
+    private var observation:NSKeyValueObservation?
+    private var since:TimeInterval?
+    private var stationID=""
+    var measure:(String,Double)->Void={_,_ in}
+    func track(_ id:String){
+        flush(false)
+        stationID=id
+        if observation==nil {
+            observation=player.observe(\.timeControlStatus,options:[.new]) { [weak self] _,change in
+                let running=change.newValue == .playing
+                let stamp=ProcessInfo.processInfo.systemUptime
+                DispatchQueue.main.async { self?.flush(running,stamp) }
+            }
+        }
+    }
+    func flush(_ running:Bool,_ stamp:Double=ProcessInfo.processInfo.systemUptime){
+        if let since,stamp>since { measure(stationID,stamp-since) }
+        since=running ? stamp:nil
+    }
     @Published private(set) var expired = false
     @Published private(set) var audioWarning = false
-    private var sleepTask: Task<Void,Never>?
+
     init(url: URL) {
         self.url = url
         self.player = AVPlayer(url:url)
@@ -69,6 +110,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         if player.currentItem == nil {
             player.replaceCurrentItem(with:AVPlayerItem(url:url))
         }
+        SleepClock.shared.active=self
         expired = false
         player.play()
     }
@@ -86,31 +128,12 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         if position.isFinite && position>0 { player.seek(to:CMTime(seconds:position,preferredTimescale:600)) }
         play()
     }
-    func scheduleSleep(minutes: Int) {
-        guard SleepCountdown.options.contains(minutes) else { return }
-        cancelSleep()
-        let date = Date().addingTimeInterval(TimeInterval(minutes*60))
-        deadline = date
-        sleepTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds:UInt64(minutes)*60_000_000_000) }
-            catch { return }
-            guard !Task.isCancelled else { return }
-            self?.checkDeadline()
-        }
-    }
-    func cancelSleep() {
-        sleepTask?.cancel()
-        sleepTask = nil
-        deadline = nil
-    }
-    func checkDeadline() {
-        guard let deadline, SleepCountdown.remaining(until:deadline,now:Date()) == 0 else { return }
-        cancelSleep()
-        expired = true
-        stopMedia()
-    }
+    func checkDeadline(){SleepClock.shared.check()}
+    func expire(){expired=true;stopMedia()}
     func close() {
-        cancelSleep()
+        observation?.invalidate()
+        flush(false)
+        if SleepClock.shared.active === self {SleepClock.shared.active=nil}
         stopMedia()
     }
     private func stopMedia() {
@@ -126,7 +149,19 @@ struct PlayerScreen: View {
     let stations:[Channel]
     let tuned:(String) async -> String
     let displayName:String
-    @State private var listOpen=false
+    @ObservedObject private var clock=SleepClock.shared
+    let favourites:[String]
+    let measure:(String,Double)->Void
+    @State private var query=""
+    @State private var group=""
+    @State private var onlyStars=false
+    @State private var triedAlternate=false
+    private var visible:[Channel] {
+        let rank=Dictionary(uniqueKeysWithValues:favourites.enumerated().map{($1,$0)})
+        let rows=stations.filter { (onlyStars ? rank[$0.id] != nil : group.isEmpty || $0.group==group) &&
+            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
+        return onlyStars ? rows.sorted{rank[$0.id]! < rank[$1.id]!} : rows
+    }
     @State private var programme=""
     @State private var notice=false
     @State private var noticeTask:Task<Void,Never>?
@@ -147,7 +182,7 @@ struct PlayerScreen: View {
     let swipe: (Int) -> Void
     let sample: (Double,Bool) -> Void
     let report: (String,Double,Double,Bool) -> Void
-    init(channel:Channel,stations:[Channel]=[],title:String="",tuned:@escaping(String)async->String={_ in ""},resume:Double = 0,german:Bool = true,hasNext:Bool = false,swipe:@escaping(Int)->Void = {_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(String,Double,Double,Bool)->Void = {_,_,_,_ in}) {
+    init(channel:Channel,stations:[Channel]=[],favourites:[String]=[],measure:@escaping(String,Double)->Void={_,_ in},title:String="",tuned:@escaping(String)async->String={_ in ""},resume:Double = 0,german:Bool = true,hasNext:Bool = false,swipe:@escaping(Int)->Void = {_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(String,Double,Double,Bool)->Void = {_,_,_,_ in}) {
         self.resume = resume
         self.german = german
         self.hasNext = hasNext
@@ -156,6 +191,11 @@ struct PlayerScreen: View {
         self.report = report
         _channel=State(initialValue:channel)
         self.stations=stations
+        self.favourites=favourites
+        self.measure=measure
+        _group=State(initialValue:channel.group)
+        _onlyStars=State(initialValue:favourites.contains(channel.id))
+        _lastPosition=State(initialValue:resume)
         self.tuned=tuned
         self.displayName=title
         _session = StateObject(wrappedValue:PlaybackSession(url:channel.url))
@@ -176,14 +216,16 @@ struct PlayerScreen: View {
     }
     private var live:LiveActions? {
         guard !stations.isEmpty,!locked else { return nil }
-        return LiveActions(stations:stations,current:channel,programme:programme,showNotice:notice,german:german,step:step,choose:switchTo)
+        return LiveActions(stations:visible,current:channel,programme:programme,showNotice:notice,german:german,step:step,choose:switchTo)
     }
     private func step(_ delta:Int) {
-        guard let i=stations.firstIndex(where:{$0.id==channel.id}) else { return }
+        let stations=visible
+        guard let i=stations.firstIndex(where:{$0.id==channel.id}) else { if let first=stations.first {switchTo(first)};return }
         switchTo(stations[(i+delta+stations.count)%stations.count])
     }
     private func switchTo(_ next:Channel) {
         guard next.id != channel.id else { return }
+        session.track(next.id)
         channel=next
         failed=false; ready=false; retries=0; primed=false; interrupted=false
         buffering=true;lastPosition=0;issue=""
@@ -263,8 +305,7 @@ struct PlayerScreen: View {
         }
     }
     var body: some View {
-        ScrollView {
-        VStack(spacing:12) {
+        VStack(spacing:6) {
             HStack {
                 Button {
                     savePosition(); session.close(); dismiss()
@@ -273,8 +314,8 @@ struct PlayerScreen: View {
                 VStack { Text(stations.isEmpty && !displayName.isEmpty ? displayName : channel.name).font(.headline).lineLimit(1); Text(channel.group).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 ShareLink(item:channel.name) { Image(systemName:"square.and.arrow.up").font(.title3) }.accessibilityLabel(tr("Share name","Sendernamen teilen"))
-            }.padding()
-            video
+            }.padding(.vertical,4)
+            video.frame(maxHeight:stations.isEmpty ? .infinity : UIScreen.main.bounds.height*0.34)
             tools
             if session.expired {
                 VStack(spacing:10) {
@@ -294,38 +335,44 @@ struct PlayerScreen: View {
             }
             Menu {
                 ForEach(SleepCountdown.options,id:\.self) { minutes in
-                    Button("\(minutes) min") { session.scheduleSleep(minutes:minutes) }
+                    Button("\(minutes) min") { clock.set(Date().addingTimeInterval(Double(minutes*60))) }
                 }
-                if session.deadline != nil {
+                if clock.deadline != nil {
                     Divider()
-                    Button(tr("Cancel timer","Timer ausschalten"),role:.destructive) { session.cancelSleep() }
+                    Button(tr("Cancel timer","Timer ausschalten"),role:.destructive) { clock.set(nil) }
                 }
             } label: {
-                HStack(spacing:14) {
-                    Image(systemName:"moon.stars.fill").font(.title2).foregroundStyle(playerAccent)
-                    VStack(alignment:.leading,spacing:5) {
-                        Text("Sleep-Timer").font(.headline).foregroundStyle(.white)
-                        if let deadline=session.deadline {
-                            TimelineView(.periodic(from:Date(),by:1)) { context in
-                                Text(tr("Stops in ","Stoppt in ") + SleepCountdown.label(until:deadline,now:context.date)).font(.caption.monospacedDigit()).foregroundStyle(playerAccent)
-                            }
-                        } else { Text(tr("Stop automatically","Automatisch beenden")).font(.caption).foregroundStyle(.secondary) }
+                HStack {
+                    Image(systemName:"moon.stars.fill")
+                    Text(tr("Sleep timer","Sleep-Timer"))
+                    if let deadline=clock.deadline {
+                        TimelineView(.periodic(from:Date(),by:1)) { context in
+                            Text(SleepCountdown.label(until:deadline,now:context.date)).monospacedDigit()
+                        }
                     }
-                    Spacer()
-                    Text(session.deadline == nil ? tr("Off","Aus") : tr("On","Aktiv")).font(.subheadline.weight(.semibold)).foregroundStyle(playerAccent)
-                    Image(systemName:"chevron.down").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                }.padding(15).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:16))
-            }.disabled(session.expired)
+                }.font(.subheadline).padding(7).background(.white.opacity(0.1),in:Capsule())
+            }
             if !stations.isEmpty {
-                DisclosureGroup(tr("Channels","Sender")+" · "+channel.group,isExpanded:$listOpen) {
-                    StationList(stations:stations,current:channel.id,choose:switchTo)
-                }.padding().disabled(locked)
+                HStack {
+                    TextField(tr("Search","Suche"),text:$query).textFieldStyle(.roundedBorder)
+                    Menu {
+                        Button(tr("All","Alle")){ group="";onlyStars=false }
+                        ForEach(Array(Set(stations.map{$0.group})).sorted(),id:\.self){name in
+                            Button(name){group=name;onlyStars=false}
+                        }
+                    } label:{Image(systemName:"line.3.horizontal.decrease.circle")}
+                    Button {onlyStars.toggle()} label:{Image(systemName:onlyStars ? "star.fill":"star")}
+                }
+                ScrollView { StationList(stations:visible,current:channel.id,choose:switchTo) }.disabled(locked)
             }
             Spacer(minLength:0)
-        }}.padding(.horizontal,16).background(Color.black.ignoresSafeArea())
+        }.padding(.horizontal,12).background(Color.black.ignoresSafeArea()).tint(playerAccent).preferredColorScheme(.dark)
         .onAppear { if !started { started=true
-            if resume > 0 { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
+            session.measure=measure
+            session.track(channel.id)
+            if channel.category != .live && resume.isFinite { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
             session.play(); if !stations.isEmpty { announce() } } }
+        .onDisappear { session.close() }
         // Do not pause on backgrounding: PiP must continue while Telegram is open.
         .onChange(of:scenePhase) { _,_ in session.checkDeadline() }
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemFailedToPlayToEndTime)) { note in
@@ -334,6 +381,7 @@ struct PlayerScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime)) { note in
             if let item = note.object as? AVPlayerItem, item === session.player.currentItem {
                 if !stations.isEmpty { interrupted=true;return }
+                clock.check(); if session.expired { return }; session.flush(false)
                 report(channel.id,0,0,true)
                 dismiss()
             }
@@ -341,7 +389,8 @@ struct PlayerScreen: View {
         .onReceive(Timer.publish(every:5,on:.main,in:.common).autoconnect()) { _ in
             let p = session.player.currentTime().seconds
             let d = session.player.currentItem?.duration.seconds ?? 0
-            if session.player.rate > 0 && p.isFinite { report(channel.id,p,d.isFinite ? d : 0,false) }
+            session.flush(session.player.timeControlStatus == .playing)
+            if session.player.timeControlStatus == .playing && p.isFinite { report(channel.id,p,d.isFinite ? d : 0,false) }
         }
         .onReceive(NotificationCenter.default.publisher(for:Notification.Name("MancSeek"))) { note in
             if !session.expired,let p = note.object as? Double,p.isFinite,p>=0 {
@@ -363,12 +412,24 @@ struct PlayerScreen: View {
                 if let item=session.player.currentItem,!failed {
                     let player=session.player
                     if item.status == .failed || interrupted {
-                        let code=(item.error as NSError?)?.code
+                        if !triedAlternate,let url=channel.alternate,url != channel.url {
+                            triedAlternate=true; interrupted=false; session.tune(url)
+                            if lastPosition>0 { player.seek(to:CMTime(seconds:lastPosition,preferredTimescale:600)) }
+                            continue
+                        }
+                        let error=item.error as NSError?
+                        let code=(error?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code ?? error?.code
+                        let status=item.errorLog()?.events.last?.errorStatusCode ?? 0
                         if code == NSURLErrorTimedOut { issue=tr("Stream timed out.","Zeitüberschreitung beim Stream.") }
                         else if code == NSURLErrorNotConnectedToInternet { issue=tr("No internet connection.","Keine Internetverbindung.") }
                         else if code == NSURLErrorCannotConnectToHost { issue=tr("Cannot reach the provider.","Anbieter nicht erreichbar.") }
-                        else { issue="" }
-                        if retries<3 {
+                        else if code == NSURLErrorHTTPTooManyRedirects { issue=tr("Redirect loop.","Weiterleitungsschleife.") }
+                        else if [401,403].contains(status) { issue=tr("Stream access denied","Streamzugriff verweigert")+" (HTTP "+String(status)+")" }
+                        else if status==404 { issue=tr("Stream missing. Refresh the playlist.","Stream fehlt. Playlist aktualisieren.")+" (404)" }
+                        else if status>=400 { issue="HTTP "+String(status) }
+                        else if [-11828,-11829,-11833,-11838].contains(error?.code ?? 0) { issue=tr("AVPlayer cannot open this format or codec.","AVPlayer kann dieses Format oder diesen Codec nicht öffnen.") }
+                        else { issue=tr("Playback interrupted","Wiedergabe unterbrochen")+" · AVPlayer "+String(code ?? status) }
+                        if retries<3 && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
                             retries+=1
                             ready=false;buffering=true
                             do { try await Task.sleep(nanoseconds:2_000_000_000) } catch { break }

@@ -123,6 +123,9 @@ final class Xtream {
                      JSONArray list,Map<String,String> urls,Set<String> seen)throws Exception{
         boolean show=kind.equals("series")&&parent==null;
         String id=text(row,parent!=null?"id":show?"series_id":"stream_id");
+        if(parent!=null&&!id.matches("[0-9]+"))id=text(row,"episode_id");
+        if(parent!=null&&!id.matches("[0-9]+"))id=text(row,"stream_id");
+        if(parent==null&&!show&&!id.matches("[0-9]+"))id=text(row,"id");
         if(!id.matches("[0-9]+"))return;
         String type=show?"show":kind.equals("movies")?"movie":kind;
         String key="xc-"+type+"-"+id;
@@ -133,7 +136,10 @@ final class Xtream {
         JSONObject meta=new JSONObject();
         if(show)meta.put("seriesID",id);
         else{
-            String ext=text(row,"container_extension");
+            String ext=text(row,"container_extension").replaceFirst("^[.]+","");
+            if(ext.isEmpty())ext=text(row,"extension").replaceFirst("^[.]+","");
+            if(ext.isEmpty()&&row.has("info")&&row.get("info").isJsonObject())
+                ext=text(row.getAsJsonObject("info"),"container_extension").replaceFirst("^[.]+","");
             if(!ext.matches("[A-Za-z0-9]{1,10}"))ext="mp4";
             if(type.equals("live"))ext=liveExt;
             urls.put(key,base+"/"+type+path+id+"."+ext);

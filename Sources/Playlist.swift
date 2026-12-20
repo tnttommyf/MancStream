@@ -7,6 +7,7 @@ struct Channel: Identifiable, Hashable, Codable {
     let url: URL
     let logo: URL?
     var meta: [String:String] = [:]
+    var alternate:URL? = nil
     var id: String { meta["xcID"] ?? SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() }
     var category: Category {
         switch meta["kind"] {

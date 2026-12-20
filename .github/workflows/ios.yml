@@ -35,3 +35,16 @@ jobs:
         with:
           name: MancStream-IPA
           path: MancStream.ipa
+  compatibility:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Observe AVPlayer playback clock for synthetic samples
+        run: |
+          python3 Tests/samples.py &
+          trap 'kill $!' EXIT
+          swiftc -parse-as-library Tests/PlaybackSmoke.swift -o /tmp/probe
+          cd Tests/Media
+          /tmp/probe h264.* hevc.* av1.* vp* mpeg* wmv.* tone.* hls.m3u8

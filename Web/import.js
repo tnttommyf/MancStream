@@ -80,6 +80,25 @@ window.endBatch=()=>{
   if(!batch)return
   const data=batch
   batch=null
+  if(data.parent&&lib.selected===data.selected&&itemMap.has(data.parent)){
+    const incoming=indexItems(data.items)
+    items=items.filter(x=>{
+      if(x.meta.parentID!==data.parent)return true
+      itemMap.delete(x.id)
+      return false
+    })
+    for(const x of incoming){
+      if(itemMap.has(x.id))continue
+      x.index=items.length
+      items.push(x)
+      itemMap.set(x.id,x)
+    }
+    loadedSeries.add(data.parent)
+    requestedSeries=''
+    lib={...data,items}
+    draw()
+    return
+  }
   window.library(data)
   const a=data.account
   if(a&&a.active_cons!=null)window.account(data.selected,a.exp_date,a.max_connections,a.active_cons)

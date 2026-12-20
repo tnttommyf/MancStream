@@ -31,13 +31,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'[')
             for i in range(12000):
-                row={'category_id':'12','stream_id':i+1,'name':'Movie','container_extension':'mkv','unused':'x'*4300}
+                row={'category_id':'12','stream_id':i+1,'name':'Movie','container_extension':'.mkv','unused':'x'*4300}
                 self.wfile.write(((',' if i else '')+json.dumps(row)).encode())
             self.wfile.write(b']')
         elif action=='get_series':
             self.reply([{'category_id':12,'series_id':51,'name':'Example','cover':'https://example.invalid/a.jpg'}])
         elif action=='get_series_info' and q.get('series_id')==['51']:
-            self.reply({'episodes':{'2':[{'episode_num':3,'id':91,'title':'Pilot','container_extension':'mp4'}]}})
+            self.reply({'episodes':{'2':[{'episode_num':3,'episode_id':91,'title':'Pilot','container_extension':'mp4'}]}})
         else:
             self.send_error(404)
 

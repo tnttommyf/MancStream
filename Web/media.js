@@ -108,10 +108,11 @@ document.addEventListener('contextmenu',e=>{
   const target=e.target.closest('[data-resume]')
   if(target){e.preventDefault();clearTimeout(pressTimer);if(!document.querySelector('.resume-menu'))showActions(target)}
 })
+const loadedSeries=new Set()
 function ensureEpisodes(){
   if(page!=='detail')return
   const item=itemMap.get(param)
-  if(!item?.meta.seriesID||lib.loading||items.some(x=>x.meta.parentID===item.id))return
+  if(!item?.meta.seriesID||lib.loading||loadedSeries.has(item.id))return
   const key=lib.selected+'|'+item.id
   if(requestedSeries===key)return
   requestedSeries=key

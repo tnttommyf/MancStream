@@ -41,7 +41,27 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     boolean mini;
     FrameLayout video;
     String current;
-    final Runnable sleep=()->stopVideo(false);
+    long deadline,startedAt;
+    final Runnable sleep=this::checkClock;
+    void checkClock(){
+        handler.removeCallbacks(sleep);
+        if(deadline==0)return;
+        long remaining=deadline-System.currentTimeMillis();
+        if(remaining>0){handler.postDelayed(sleep,remaining);return;}
+        setClock(0);stopVideo(false);
+    }
+    void setClock(long value){
+        deadline=value;
+        prefs.edit().putLong("sleepUntil",value).apply();
+        js("window.sleepChange("+value+")");
+        checkClock();
+    }
+    @Override protected void onResume(){super.onResume();checkClock();}
+    void measure(boolean running){
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(startedAt>0&&now>startedAt)js("window.listened("+JSONObject.quote(current)+","+(now-startedAt)/1000.0+","+System.currentTimeMillis()+")");
+        startedAt=running?now:0;
+    }
 
     SecretKey key() throws Exception {
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");
@@ -96,7 +116,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     void js(String s){web.evaluateJavascript(s,null);}
     final Map<String,JSONObject> byId=new HashMap<>();
-    void publish(boolean loading,boolean error){
+    void publish(boolean loading,boolean error){publish(loading,error,"",items);}
+    void publish(boolean loading,boolean error,String parent,JSONArray payload){
         if(!loading&&!error){
             byId.clear();
             for(int i=0;i<items.length();i++){
@@ -113,22 +134,22 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 if(isPreset(id))summary.put("address",entry.getString("value"));
                 list.put(summary);
             }
-            JSONObject state=new JSONObject().put("sources",list).put("selected",selected)
+            JSONObject state=new JSONObject().put("sources",list).put("selected",selected).put("parent",parent)
                 .put("stage",stage).put("reason",reason).put("warning",warning).put("account",accountData)
                 .put("loading",loading).put("error",error);
             int ticket=++delivery;
             web.evaluateJavascript("window.startBatch(JSON.parse("+JSONObject.quote(state.toString())+"))",v->{
-                if(!loading&&!error)deliver(ticket,0);
+                if(!loading&&!error)deliver(ticket,0,payload);
             });
         }catch(Exception ignored){js("window.batchFailure()");}
     }
-    void deliver(int ticket,int offset){
+    void deliver(int ticket,int offset,JSONArray payload){
         if(ticket!=delivery)return;
-        if(offset>=items.length()){js("window.endBatch()");return;}
+        if(offset>=payload.length()){js("window.endBatch()");return;}
         JSONArray batch=new JSONArray();
-        int end=Math.min(offset+250,items.length());
-        for(int i=offset;i<end;i++)batch.put(items.opt(i));
-        web.evaluateJavascript("window.appendBatch(JSON.parse("+JSONObject.quote(batch.toString())+"))",v->deliver(ticket,end));
+        int end=Math.min(offset+250,payload.length());
+        for(int i=offset;i<end;i++)batch.put(payload.opt(i));
+        web.evaluateJavascript("window.appendBatch(JSON.parse("+JSONObject.quote(batch.toString())+"))",v->deliver(ticket,end,payload));
     }
     void check(){
         String id=selected;
@@ -226,7 +247,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                             JSONObject ep=episodes.optJSONObject(n);
                             if(!streams.containsKey(ep.optString("id")))items.put(ep);
                         }
-                        streams.putAll(urls);publish(false,false);
+                        streams.putAll(urls);publish(false,false,key,episodes);
                         Map<String,String> snapshot=new HashMap<>(streams);
                         io.execute(()->cacheEpisodes(source,next,snapshot));
                     });
@@ -240,7 +261,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         switch(o.getString("op")){
             case "ready":
                 js("window.boot("+JSONObject.quote(prefs.getString("state","{}"))+")");
-                open(prefs.getString("selected",""));break;
+                setClock(prefs.getLong("sleepUntil",0));open(prefs.getString("selected",""));break;
             case "seek":if(player!=null)player.seekTo((long)(1000*o.getDouble("seconds")));break;
             case "sync":if(player!=null)player.setPlayWhenReady(value.equals("play"));break;
             case "save":prefs.edit().putString("state",value).apply();break;
@@ -260,9 +281,11 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 add(UUID.randomUUID().toString(),o);break;
             case "delete":
                 if(!sources.has(value))return;
-                sources.remove(value);saveVault();file(value).delete();
+                sources.remove(value);saveVault();file(value).delete();file("catalog-"+value).delete();
                 open(value.equals(selected)?"":selected);break;
-            case "open":case "update":open(value);break;
+            case "open":open(value);break;
+            case "update":open(value,true);break;
+            case "cancelSleep":setClock(0);break;
             case "artwork":artwork(o);break;
             case "clear":
                 web.clearCache(true);
@@ -311,10 +334,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         seal(file("vault"),next.toString().getBytes("UTF-8"));
         sources=next;
         items=new JSONArray();streams.clear();
-        open(id);
+        open(id,true);
     }
     void saveVault()throws Exception{seal(file("vault"),sources.toString().getBytes("UTF-8"));}
-    void add(String id,JSONObject o)throws Exception{sources.put(id,o);saveVault();open(id);}
+    void add(String id,JSONObject o)throws Exception{sources.put(id,o);saveVault();open(id,true);}
     byte[] limited(InputStream in)throws IOException{
         try(InputStream input=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[16384];int n;
@@ -342,7 +365,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             }catch(Exception e){runOnUiThread(()->publish(false,true));}
         });
     }
-    void open(String requested){
+    void open(String requested){open(requested,false);}
+    void open(String requested,boolean refresh){
         clearPreview();
         int token=++generation;
         String id=sources.has(requested)?requested:sources.length()>0?sources.keys().next():"";
@@ -351,19 +375,38 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         prefs.edit().putString("selected",id).apply();
         JSONObject source=sources.optJSONObject(id);
         boolean provider=source!=null&&"provider".equals(source.optString("kind"));
-        stage=provider?"auth":"";reason="";warning="";accountData=new JSONObject();
+        stage=refresh?(provider?"auth":"import"):"restore";reason="";warning="";accountData=new JSONObject();
         publish(source!=null,false);
         if(source==null)return;
         io.execute(()->{
             try{
                 if(token!=generation)return;
                 Map<String,String> urls=new HashMap<>();
+                File saved=file("catalog-"+id);
+                if(!refresh){
+                    if(!saved.exists())throw new Xtream.Failure("manual");
+                    JSONObject data=new JSONObject(new String(read(saved),"UTF-8"));
+                    if(!data.getString("source").equals(source.toString()))throw new Xtream.Failure("manual");
+                    JSONArray rows=data.getJSONArray("items");
+                    JSONObject paths=data.getJSONObject("urls");
+                    for(Iterator<String> it=paths.keys();it.hasNext();){String key=it.next();urls.put(key,paths.getString(key));}
+                    if(provider)restoreEpisodes(source,rows,urls);
+                    runOnUiThread(()->{if(token==generation){
+                        accountData=data.optJSONObject("account");items=rows;streams=urls;publish(false,false);
+                    }});
+                    return;
+                }
                 Xtream client=provider?new Xtream(source):null;
                 JSONArray list=provider?client.catalogue(urls,action->{
                     if(token!=generation)throw new CancellationException();
                     runOnUiThread(()->{if(token==generation){stage=action;publish(true,false);}});
                 }):load(source,id,urls);
                 if(list.length()==0)throw new Xtream.Failure("empty");
+                if(token!=generation)return;
+                if(provider&&!client.warning.isEmpty()&&saved.exists())throw new Xtream.Failure(client.warning);
+                JSONObject data=new JSONObject().put("source",source.toString()).put("items",list)
+                    .put("urls",new JSONObject(urls)).put("account",provider?client.account:new JSONObject());
+                seal(saved,data.toString().getBytes("UTF-8"));
                 if(provider)restoreEpisodes(source,list,urls);
                 runOnUiThread(()->{
                     if(token!=generation)return;
@@ -725,6 +768,18 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         mediaGeneration++;
         attempts=0;
         prepareStations(id);
+        JSONArray stars=opts.optJSONArray("favourites");
+        if(stars!=null&&!stations.isEmpty()){
+            ArrayList<JSONObject> ordered=new ArrayList<>();
+            int found=-1;
+            for(int i=0;i<stars.length();i++){
+                JSONObject row=byId.get(stars.optString(i));
+                if(row==null)continue;
+                if(id.equals(row.optString("id")))found=ordered.size();
+                ordered.add(row);
+            }
+            if(found>=0){stations.clear();stations.addAll(ordered);stationIndex=found;}
+        }
         mini=false;
         try{startForegroundService(new Intent(this,AudioService.class));}catch(IllegalStateException ignored){}
         video=new FrameLayout(this);
@@ -747,7 +802,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             PopupMenu popup=new PopupMenu(this,v);
             for(float rate:new float[]{.5f,.75f,1,1.25f,1.5f,1.75f,2})popup.getMenu().add(rate+"×").setOnMenuItemClickListener(m->{player.setPlaybackSpeed(rate);return true;});
             for(int minutes:new int[]{0,15,30,45,60,90,120})popup.getMenu().add("☾ "+minutes+" min").setOnMenuItemClickListener(m->{
-                handler.removeCallbacks(sleep);if(minutes>0)handler.postDelayed(sleep,minutes*60000L);return true;});
+                setClock(minutes==0?0:System.currentTimeMillis()+minutes*60000L);return true;});
             if(!stations.isEmpty())popup.getMenu().add(de?"Senderliste":"Channels").setOnMenuItemClickListener(m->{toggleStations();return true;});
             for(String key:new String[]{"intro","recap"})if(opts.optLong(key)>0)
                 popup.getMenu().add((de?"Überspringen · ":"Skip ")+key).setOnMenuItemClickListener(m->{player.seekTo(opts.optLong(key)*1000);return true;});
@@ -777,6 +832,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             popup.show();
         });
         player.addListener(new Player.Listener(){
+            @Override public void onIsPlayingChanged(boolean running){measure(running);}
             public void onPlaybackStateChanged(int state){
                 if(player==null)return;
                 loadingBox.setVisibility(state==Player.STATE_BUFFERING?View.VISIBLE:View.GONE);
@@ -805,10 +861,11 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         handler.postDelayed(this,1000);
     }};
     void report(boolean ended){
+        measure(!ended&&player.isPlaying());
         js("window.progress("+JSONObject.quote(current)+","+player.getCurrentPosition()/1000+","+Math.max(0,player.getDuration()/1000)+","+ended+")");
     }
     void stopVideo(boolean end){
-        handler.removeCallbacks(tick);handler.removeCallbacks(sleep);
+        handler.removeCallbacks(tick);measure(false);
         mediaGeneration++;stations.clear();stationPanel=null;stationNotice=null;
         castRequested=false;
         if(booster!=null){booster.release();booster=null;}
@@ -820,5 +877,5 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
     @Override public void onBackPressed(){if(stationPanel!=null&&stationPanel.getVisibility()==View.VISIBLE){toggleStations();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
-    @Override protected void onDestroy(){if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();artwork.shutdownNow();web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){handler.removeCallbacks(sleep);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();artwork.shutdownNow();web.destroy();super.onDestroy();}
 }

@@ -18,7 +18,7 @@ struct StationList: View {
                         Spacer()
                         if current==station.id { Image(systemName:"speaker.wave.2.fill") }
                     }.padding(8)
-                    .foregroundStyle(current==station.id ? Color.pink : Color.white)
+                    .foregroundStyle(current==station.id ? playerAccent : Color.white)
                     .background(current==station.id ? Color.white.opacity(0.13) : Color.clear,in:RoundedRectangle(cornerRadius:10))
                 }
             }

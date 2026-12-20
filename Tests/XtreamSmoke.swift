@@ -13,6 +13,9 @@ import Foundation
         precondition(series.group=="get_series_categories" && series.logo != nil)
         let episodes=try await client.episodes(series)
         precondition(episodes.first?.name=="Example S2E3 Pilot")
+        precondition(episodes.first?.url.lastPathComponent=="91.mp4")
+        precondition(items[1].url.lastPathComponent=="1.mkv")
+        precondition(episodes.first?.url.absoluteString.contains("/series/")==true)
         source.password="invalid"
         do { try await Xtream(source).authenticate();fatalError("Expected login rejection") }
         catch let e as XCFailure { precondition(e.code=="auth") }

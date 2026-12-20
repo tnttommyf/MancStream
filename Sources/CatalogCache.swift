@@ -2,6 +2,22 @@ import Foundation
 import CryptoKit
 
 enum CatalogCache {
+    struct Snapshot:Codable {
+        let items:[Channel]
+        let account:[String:Int]
+    }
+    static func snapshot(_ source:Source)->URL {
+        FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+            .appendingPathComponent("Library").appendingPathComponent(file(source).lastPathComponent)
+    }
+    static func persist(_ snapshot:Snapshot,to url:URL) throws {
+        var dir=url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        var flags=URLResourceValues()
+        flags.isExcludedFromBackup=true
+        try dir.setResourceValues(flags)
+        try JSONEncoder().encode(snapshot).write(to:url,options:[.atomic,.completeFileProtection])
+    }
     static var folder: URL {
         FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("MancEpisodes")
     }

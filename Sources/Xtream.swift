@@ -146,11 +146,14 @@ final class Xtream {
     }
     private func channel(_ row:Row,kind:String,groups:[String:String],parent:Channel?=nil,season:String="1") -> Channel? {
         let series = kind=="series" && parent==nil
-        let id = Self.text(row[parent != nil ? "id" : series ? "series_id" : "stream_id"])
+        let keys = parent != nil ? ["id","episode_id","stream_id"] : series ? ["series_id"] : ["stream_id","id"]
+        let id = keys.map{Self.text(row[$0])}.first(where:Self.valid) ?? ""
         guard Self.valid(id) else { return nil }
         let type = series ? "show" : kind=="movies" ? "movie" : kind
-        var ext=Self.text(row["container_extension"])
-        if ext.range(of:"^[A-Za-z0-9]{1,10}$",options:.regularExpression)==nil { ext="mp4" }
+        let info=row["info"] as? Row
+        let formats=[row["container_extension"],row["extension"],info?["container_extension"]]
+        var ext=formats.map { Self.text($0).trimmingCharacters(in:CharacterSet(charactersIn:".")) }
+            .first { $0.range(of:"^[A-Za-z0-9]{1,10}$",options:.regularExpression) != nil } ?? "mp4"
         if type=="live" { ext=liveExt }
         guard let url=URL(string:series ? root+"/series-info/"+id : root+"/"+type+path+id+"."+ext) else { return nil }
         let cat=Self.text(row["category_id"])
@@ -170,7 +173,13 @@ final class Xtream {
             let value=Self.text(row[src])
             if !value.isEmpty { meta[dest]=String(value.prefix(1500)) }
         }
-        return Channel(name:name.isEmpty ? "#"+id : name,group:group,url:url,logo:logo,meta:meta)
+        var result=Channel(name:name.isEmpty ? "#"+id : name,group:group,url:url,logo:logo,meta:meta)
+        if !series,type != "live",let direct=URL(string:Self.text(row["direct_source"])),
+           direct.host != nil,direct.user == nil,direct.password == nil,
+           direct.scheme=="https" || (source.allowHTTP && direct.scheme=="http") {
+            result.alternate=direct
+        }
+        return result
     }
     func catalogue(progress:@escaping (String) async -> Void) async throws -> [Channel] {
         try await authenticate()

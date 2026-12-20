@@ -39,6 +39,7 @@ enum Vault {
     @Published var error: String?
     @Published var favorites = Set(UserDefaults.standard.stringArray(forKey:"favorites") ?? [])
     @Published var phase = ""
+    var expandedParent = ""
     var providerError = ""
     var providerWarning = ""
     var account = [String:Int]()
@@ -95,7 +96,7 @@ enum Vault {
             entry.name = "\(baseName) (\(number))"
             number += 1
         }
-        do { let next = sources + [entry]; try Vault.save(next); sources = next; open(entry) }
+        do { let next = sources + [entry]; try Vault.save(next); sources = next; open(entry,forceRefresh:true) }
         catch { self.error = "Quelle konnte nicht sicher gespeichert werden." }
     }
     func delete(_ source: Source) {
@@ -104,6 +105,7 @@ enum Vault {
             try Vault.save(next); sources = next
             cache.removeValue(forKey:source.id)
             cacheOrder.removeAll { $0 == source.id }
+            try? FileManager.default.removeItem(at:CatalogCache.snapshot(source))
             if source.kind == .file { try? FileManager.default.removeItem(at: localURL(source)) }
             if selected?.id == source.id {
                 task?.cancel(); generation = UUID(); selected = nil; channels = []; loading = false
@@ -134,7 +136,8 @@ enum Vault {
         task?.cancel(); let request = UUID(); generation = request
         if selected?.id != source.id { channels = [] }
         selected = source; error = nil; loading = true
-        phase = source.kind == .provider ? "auth" : ""
+        expandedParent = ""
+        phase = forceRefresh ? (source.kind == .provider ? "auth" : "import") : "restore"
         providerError = ""; providerWarning = ""; account = [:]
         UserDefaults.standard.set(source.id.uuidString,forKey:selectionKey)
         if source.kind != .provider, !forceRefresh, let saved = cache[source.id] {
@@ -144,6 +147,20 @@ enum Vault {
         }
         task = Task {
             do {
+                let location=CatalogCache.snapshot(source)
+                if !forceRefresh {
+                    let saved=await Task.detached {
+                        try? JSONDecoder().decode(CatalogCache.Snapshot.self,from:Data(contentsOf:location))
+                    }.value
+                    guard generation == request else { return }
+                    if let saved {
+                        var rows=saved.items
+                        CatalogCache.restore(source,into:&rows)
+                        channels=rows; account=saved.account
+                    } else { providerError="manual"; error="Bitte Playlist manuell aktualisieren." }
+                    loading=false
+                    return
+                }
                 var items: [Channel]
                 if source.kind == .provider {
                     let client = try Xtream(source)
@@ -153,11 +170,17 @@ enum Vault {
                         }
                     }
                     guard generation == request else { return }
-                    CatalogCache.restore(source,into:&items)
+                    if !client.warning.isEmpty && !channels.isEmpty {
+                        providerError=client.warning; error="Teilimport"; loading=false; return
+                    }
                     providerWarning = client.warning
                     account = client.account
                 } else { items = try await Self.fetch(source,file:localURL(source)) }
                 guard !Task.isCancelled, generation == request else { return }
+                let snapshot=CatalogCache.Snapshot(items:items,account:account)
+                try await Task.detached { try CatalogCache.persist(snapshot,to:location) }.value
+                guard !Task.isCancelled,generation==request else {return}
+                if source.kind == .provider { CatalogCache.restore(source,into:&items) }
                 if source.kind != .provider { cacheChannels(items,for:source.id) }
                 channels = items; loading = false
             } catch {
@@ -172,6 +195,7 @@ enum Vault {
         guard let source = selected,source.kind == .provider,!loading,
               let parent = channels.first(where: { $0.id == id }) else { return }
         let request=generation
+        expandedParent=id
         loading=true; phase="get_series_info"; error=nil; providerError=""
         task=Task {
             do {
