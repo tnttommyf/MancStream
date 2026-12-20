@@ -98,3 +98,22 @@ function storage(){
     '<input id="secret" type="password" placeholder="'+t('Password (10+ characters)','Passwort (ab 10 Zeichen)')+'"><textarea id="archive" class="wide" rows="6"></textarea><p id="result"></p>'+
     button('Backup',()=>backup(false))+button(t('Restore','Wiederherstellen'),()=>backup(true))
 }
+window.expand=id=>{const x=itemMap.get(id);if(x)play(x)}
+function preview(xs,n){
+  if(book.max&&n>book.max)return
+  send('preview','',{ids:xs.slice(0,n).map(x=>x.id)})
+}
+function liveList(xs){
+  const found=xs.filter(x=>match(x,filter))
+  return '<h2>'+esc(param.title)+'</h2><input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+
+    [1,2,4].filter(n=>found.length>=n&&(!book.max||book.max>=n)).map(n=>button('▣ × '+n,()=>preview(found,n))).join('')+
+    found.slice(0,limit).map(x=>'<section>'+button('<div class="logo">'+image(x)+'</div>'+esc(x.name),()=>preview([x],1),'wide')+
+    button('▶',()=>play(x))+button(fav(x)?'★':'☆',()=>{patch(x,{fav:!fav(x)});save();draw()} )+'</section>'+epg(x)).join('')+
+    (found.length>limit?button('+',()=>{limit+=60;draw()}):'')
+}
+window.swipe=(id,direction)=>{
+  const x=itemMap.get(id)
+  if(x?.kind!=='live')return
+  const list=items.filter(y=>y.kind==='live'&&y.group===x.group)
+  play(list[(list.indexOf(x)+direction+list.length)%list.length])
+}

@@ -129,7 +129,8 @@ public class MainActivity extends Activity {
                 open(value.equals(selected)?"":selected);break;
             case "open":case "update":open(value);break;
             case "clear":web.clearCache(true);break;
-            case "play":if(streams.containsKey(value))play(value,o.optLong("position"),o.optBoolean("de"));break;
+            case "preview":preview(o.getJSONArray("ids"));break;
+            case "play":if(streams.containsKey(value))play(value,o.optLong("position"),o.optBoolean("de"),o);break;
         }
     }
     void saveVault()throws Exception{seal(file("vault"),sources.toString().getBytes("UTF-8"));}
@@ -162,6 +163,7 @@ public class MainActivity extends Activity {
         });
     }
     void open(String requested){
+        clearPreview();
         int token=++generation;
         String id=sources.has(requested)?requested:sources.length()>0?sources.keys().next():"";
         if(!selected.equals(id)){items=new JSONArray();streams.clear();}
@@ -233,7 +235,86 @@ public class MainActivity extends Activity {
         }
         return list;
     }
-    void play(String id,long seconds,boolean de){
+    ArrayList<ExoPlayer> previews=new ArrayList<>();
+    FrameLayout deck;
+    void clearPreview(){
+        for(ExoPlayer preview:previews)preview.release();
+        previews.clear();
+        if(deck!=null)root.removeView(deck);
+        deck=null;
+        web.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
+    }
+    void preview(JSONArray ids)throws Exception{
+        clearPreview();
+        int count=ids.length();
+        if(count!=1&&count!=2&&count!=4)return;
+        int height=Math.min(root.getHeight()*36/100,root.getWidth()*9/16);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1);
+        lp.topMargin=height;
+        web.setLayoutParams(lp);
+        deck=new FrameLayout(this);
+        root.addView(deck,new FrameLayout.LayoutParams(-1,height));
+        GridLayout grid=new GridLayout(this);
+        deck.addView(grid);
+        int cols=count==1?1:2;
+        grid.setColumnCount(cols);
+        for(int i=0;i<count;i++){
+            String id=ids.getString(i);
+            if(!streams.containsKey(id))continue;
+            ExoPlayer video=new ExoPlayer.Builder(this).build();
+            previews.add(video);
+            PlayerView cell=new PlayerView(this);
+            cell.setUseController(false);
+            cell.setPlayer(video);
+            cell.setOnClickListener(v->{clearPreview();js("window.expand("+JSONObject.quote(id)+")");});
+            grid.addView(cell,(root.getWidth()-root.getPaddingLeft()-root.getPaddingRight())/cols,height/(count/cols));
+            video.setVolume(i==0?1:0);
+            video.setMediaItem(MediaItem.fromUri(streams.get(id)));
+            video.prepare();video.play();
+        }
+        Button close=new Button(this);
+        close.setText("×");
+        close.setOnClickListener(v->clearPreview());
+        deck.addView(close,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT));
+    }
+    void gestures(PlayerView view){
+        GestureDetector detector=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+            float initialLight,initialVolume;
+            @Override public boolean onDown(MotionEvent e){
+                initialLight=getWindow().getAttributes().screenBrightness;
+                if(initialLight<0)initialLight=.5f;
+                initialVolume=player.getVolume();
+                return true;
+            }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e){
+                if(view.isControllerFullyVisible())view.hideController();else view.showController();
+                return true;
+            }
+            @Override public boolean onDoubleTap(MotionEvent e){
+                if(player!=null)player.seekTo(Math.max(0,player.getCurrentPosition()+(e.getX()<view.getWidth()/2?-10000:10000)));
+                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);return true;
+            }
+            @Override public boolean onScroll(MotionEvent a,MotionEvent b,float dx,float dy){
+                if(a==null||player==null)return false;
+                float shift=(a.getY()-b.getY())/view.getHeight();
+                if(Math.abs(shift)<.04)return false;
+                if(a.getX()<view.getWidth()/2){
+                    WindowManager.LayoutParams w=getWindow().getAttributes();
+                    w.screenBrightness=Math.max(.02f,Math.min(1,initialLight+shift));getWindow().setAttributes(w);
+                }else player.setVolume(Math.max(0,Math.min(1,initialVolume+shift)));
+                return true;
+            }
+            @Override public boolean onFling(MotionEvent a,MotionEvent b,float vx,float vy){
+                if(a==null||Math.abs(vx)<Math.abs(vy)||Math.abs(b.getX()-a.getX())<view.getWidth()*.3)return false;
+                js("window.swipe("+JSONObject.quote(current)+","+(vx<0?1:-1)+")");
+                return true;
+            }
+        });
+        detector.setIsLongpressEnabled(false);
+        view.setOnTouchListener((v,e)->detector.onTouchEvent(e));
+    }
+    void play(String id,long seconds,boolean de,JSONObject opts){
+        clearPreview();
         stopVideo(false);
         current=id;
         video=new FrameLayout(this);
@@ -243,6 +324,7 @@ public class MainActivity extends Activity {
         video.addView(view);
         player=new ExoPlayer.Builder(this).build();
         view.setPlayer(player);
+        gestures(view);
         view.setShowSubtitleButton(true);
         view.setShowNextButton(false);view.setShowPreviousButton(false);
         Button menu=new Button(this);menu.setText("⚙");
@@ -252,6 +334,13 @@ public class MainActivity extends Activity {
             for(float rate:new float[]{.5f,.75f,1,1.25f,1.5f,1.75f,2})popup.getMenu().add(rate+"×").setOnMenuItemClickListener(m->{player.setPlaybackSpeed(rate);return true;});
             for(int minutes:new int[]{0,15,30,45,60,90,120})popup.getMenu().add("☾ "+minutes+" min").setOnMenuItemClickListener(m->{
                 handler.removeCallbacks(sleep);if(minutes>0)handler.postDelayed(sleep,minutes*60000L);return true;});
+            for(String key:new String[]{"intro","recap"})if(opts.optLong(key)>0)
+                popup.getMenu().add((de?"Überspringen · ":"Skip ")+key).setOnMenuItemClickListener(m->{player.seekTo(opts.optLong(key)*1000);return true;});
+            for(int mode:new int[]{0,3,4})popup.getMenu().add(mode==0?"Fit":mode==3?"Stretch":"Zoom").setOnMenuItemClickListener(m->{view.setResizeMode(mode);return true;});
+            popup.getMenu().add("🔒").setOnMenuItemClickListener(m->{
+                Button lock=new Button(this);
+                lock.setText("🔓");lock.setBackgroundColor(0x11000000);lock.setGravity(Gravity.TOP|Gravity.RIGHT);
+                video.addView(lock);lock.setOnClickListener(v2->video.removeView(lock));return true;});
             popup.getMenu().add("PiP").setOnMenuItemClickListener(m->{pip();return true;});
             popup.getMenu().add(de?"Schliessen":"Close").setOnMenuItemClickListener(m->{stopVideo(false);return true;});
             popup.show();
@@ -289,5 +378,5 @@ public class MainActivity extends Activity {
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
     @Override public void onBackPressed(){if(player!=null)stopVideo(false);else js("window.backPage()");}
-    @Override protected void onDestroy(){stopVideo(false);generation++;io.shutdownNow();web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){clearPreview();stopVideo(false);generation++;io.shutdownNow();web.destroy();super.onDestroy();}
 }

@@ -8,12 +8,21 @@ struct Shell: View {
     @EnvironmentObject var store: LibraryStore
     @State private var guide = false
     @State private var importing = false
+    @State private var previews: [Channel] = []
     @State private var playing: Channel?
     @State private var resume = 0.0
     @State private var german = false
     @State private var classic = false
     @State private var web = WKWebView(frame:.zero)
     var body: some View {
+        VStack(spacing:0) {
+        if !previews.isEmpty {
+            LiveGrid(channels:previews,expand:{ item in
+                previews = []
+                web.callAsyncJavaScript("window.expand(id)",arguments:["id":item.id],in:nil,in:.page,completionHandler:nil)
+            },close:{ previews = [] })
+            .frame(maxHeight:UIScreen.main.bounds.height*0.36)
+        }
         Browser(web:web, store:store) { command in
             let value = command["value"] as? String ?? ""
             switch command["op"] as? String {
@@ -43,7 +52,11 @@ struct Shell: View {
                     if command["op"] as? String == "delete" { store.delete(source) }
                     else { store.open(source,forceRefresh:command["op"] as? String == "update") }
                 }
+            case "preview":
+                let ids = (command["ids"] as? [String] ?? []).prefix(4)
+                previews = ids.compactMap { id in store.channels.first { $0.id == id && $0.category == .live } }
             case "play":
+                previews = []
                 resume = command["position"] as? Double ?? 0
                 german = command["de"] as? Bool ?? false
                 playing = store.channels.first { $0.id == value }
@@ -52,6 +65,7 @@ struct Shell: View {
             case "clear": URLCache.shared.removeAllCachedResponses()
             default: break
             }
+        }
         }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) {
             guard let file = try? $0.get() else { return }
@@ -63,7 +77,11 @@ struct Shell: View {
             web.callAsyncJavaScript("window.importGuide(xml)",arguments:["xml":xml],in:nil,in:.page,completionHandler:nil)
         }
         .fullScreenCover(item:$playing) { item in
-            PlayerScreen(channel:item,resume:resume,german:german,sample:{ p,running in
+            PlayerScreen(channel:item,resume:resume,german:german,swipe:{ delta in
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
+                    web.callAsyncJavaScript("window.swipe(id,delta)",arguments:["id":item.id,"delta":delta],in:nil,in:.page,completionHandler:nil)
+                }
+            },sample:{ p,running in
                 web.callAsyncJavaScript("window.sample(p,running)",arguments:["p":p,"running":running],in:nil,in:.page,completionHandler:nil)
             }) { position,duration,ended in
                 web.callAsyncJavaScript("window.progress(id,p,d,end)",arguments:["id":item.id,"p":position,"d":duration,"end":ended],in:nil,in:.page,completionHandler:nil)

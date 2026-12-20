@@ -29,3 +29,4 @@ section{margin:16px 0}
 .line h2{flex:1}
 progress{width:100%;accent-color:var(--accent)}
 .detail{max-height:34vh;max-width:100%;display:block;margin:auto;border-radius:15px}
+.logo img{max-width:64px;max-height:42px}

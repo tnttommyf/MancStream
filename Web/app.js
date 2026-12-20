@@ -6,6 +6,7 @@ function send(op,value='',extra={}){
   if(ios)window.webkit.messageHandlers.native.postMessage(data)
   else window.Native?.post(JSON.stringify(data))
 }
+let itemMap=new Map()
 let state={},lib={sources:[],items:[]},items=[],book={},page='Home',param,stack=[],actions=[],filter='',limit=60
 let autoTimer,autoNext,seconds,updated=Date.now()
 const t=(en,de)=>state.de?de:en
@@ -36,6 +37,7 @@ window.boot=data=>{
 window.library=data=>{
   lib=data
   items=indexItems(lib.items)
+  itemMap=new Map(items.map(x=>[x.id,x]))
   book=state.books[lib.selected]??={records:{}}
   if(!lib.loading&&!lib.error&&items.length){
     updated=Date.now()
@@ -74,14 +76,16 @@ function cancel(){clearInterval(autoTimer);autoNext=null;draw()}
 function play(x){
   if(autoNext)cancel()
   patch(x,{time:Date.now()});save()
-  send('play',x.id,{position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
+  send('play',x.id,{intro:Number(x.meta.intro)||0,recap:Number(x.meta.recap)||0,position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
 }
 function go(next,p,reset=false){
+  if(page==='list'||page==='kind')send('preview','',{ids:[]})
   if(reset)stack=[]
   else stack.push([page,param,filter,limit,scrollY])
   page=next;param=p;filter='';limit=60;draw();scrollTo(0,0)
 }
 window.backPage=()=>{
+  send('preview','',{ids:[]})
   const [a,b,c,d,y]=stack.pop()||['Home',null,'',60,0]
   page=a;param=b;filter=c;limit=d;draw();scrollTo(0,y)
 }
@@ -100,7 +104,7 @@ function grid(xs){
 }
 function shelf(title,xs,category=false){
   if(!xs.length)return ''
-  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>go('list',{title,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+xs.slice(0,16).map(tile).join('')+'</div>'
+  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>{go('list',{title,ids:xs.map(x=>x.id)});if(category&&xs[0].kind==='live')preview(xs,1)},'link')+'</div><div class="row">'+xs.slice(0,16).map(tile).join('')+'</div>'
 }
 function picker(){
   return '<div class="line">'+(lib.sources.length?'<select id="playlist">'+lib.sources.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===lib.selected?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>'+button('↻',()=>send('update',lib.selected)):button(t('Add playlist','Playlist hinzufügen'),()=>go('settings',0),'wide metal'))+button('＋',()=>go('settings',0))+'</div>'
@@ -156,7 +160,7 @@ const value=id=>document.getElementById(id)?.value||''
 function playlists(){
   return picker()+lib.sources.map(s=>'<div class="line"><strong>'+esc(s.name)+'</strong>'+button(t('Delete','Löschen'),()=>go('delete',s),'link')+'</div>').join('')+
     '<h2>'+t('Refresh on launch and every','Beim Start und alle')+'</h2><select id="interval">'+[3,6,12,24,48,62].map(n=>'<option '+((state.hours||24)==n?'selected':'')+' value="'+n+'">'+n+' h</option>').join('')+'</select>'+
-    (lib.selected?'<h2>'+t('Expiry','Ablaufdatum')+'</h2><input id="expiry" type="date" value="'+esc(book.expiry)+'">'+(book.expiry?remaining(book.expiry)+t(' days',' Tage'):'')+button(t('Check connection','Verbindung prüfen'),()=>send('update',lib.selected),'wide'):'')+
+    (lib.selected?'<h2>'+t('Stream limit','Stream-Limit')+'</h2><input id="max" type="number" min="1" value="'+esc(book.max)+'"><h2>'+t('Expiry','Ablaufdatum')+'</h2><input id="expiry" type="date" value="'+esc(book.expiry)+'">'+(book.expiry?remaining(book.expiry)+t(' days',' Tage'):'')+button(t('Check connection','Verbindung prüfen'),()=>send('update',lib.selected),'wide'):'')+
     '<h2>'+t('Add playlist','Playlist hinzufügen')+'</h2><select id="kind"><option value="link">M3U / M3U8</option><option value="provider">Xtream Codes</option><option value="direct">Direct</option></select>'+
     '<input id="name" placeholder="Name"><input id="address" type="url" autocomplete="off" placeholder="https://"><div id="auth" hidden><input id="user" placeholder="'+t('Username','Benutzername')+'"><input id="pass" type="password" placeholder="'+t('Password','Passwort')+'"></div><p id="validation"></p>'+
     button(t('Save','Speichern'),()=>{
@@ -193,8 +197,9 @@ function content(){
     case 'kind':return catalogue()
     case 'search':return search(items)
     case 'list':{
-      const ids=new Set(param.ids)
-      return '<h1>'+esc(param.title)+'</h1>'+search(items.filter(x=>ids.has(x.id)))
+      const xs=param.ids.map(id=>itemMap.get(id)).filter(Boolean)
+      if(xs.length&&xs.every(x=>x.kind==='live'))return liveList(xs)
+      return '<h1>'+esc(param.title)+'</h1>'+search(xs)
     }
     case 'detail':return detail()
     case 'watch':return '<h1>'+tabs()[1]+'</h1>'+grid(items.filter(fav))
@@ -222,6 +227,7 @@ document.addEventListener('change',e=>{
     case 'playlist':send('open',v);go('Home',null,true);break
     case 'kind':document.querySelector('#auth').hidden=v!=='provider';break
     case 'interval':set('hours',Number(v));break
+    case 'max':book.max=Math.max(1,Number(v));save();draw();break
     case 'holidays':set('holidays',v);break
     case 'expiry':
       book.expiry=v;save()

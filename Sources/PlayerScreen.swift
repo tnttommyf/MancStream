@@ -8,17 +8,19 @@ private let playerAccent = Color(red:0.18,green:0.87,blue:0.83)
 /// Real iOS playback controller with Apple's built-in Picture in Picture controls.
 struct NativeVideoPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
+    var gravity: AVLayerVideoGravity = .resizeAspect
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.showsPlaybackControls = true
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
-        controller.videoGravity = .resizeAspect
+        controller.videoGravity = gravity
         controller.delegate = context.coordinator
         return controller
     }
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        controller.videoGravity = gravity
         if controller.player !== player { controller.player = player }
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -103,73 +105,125 @@ struct PlayerScreen: View {
     @State private var started = false
     let resume: Double
     let german: Bool
+    let swipe: (Int) -> Void
     let sample: (Double,Bool) -> Void
     let report: (Double,Double,Bool) -> Void
-    init(channel:Channel,resume:Double = 0,german:Bool = true,sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(Double,Double,Bool)->Void = {_,_,_ in}) {
+    init(channel:Channel,resume:Double = 0,german:Bool = true,swipe:@escaping(Int)->Void = {_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(Double,Double,Bool)->Void = {_,_,_ in}) {
         self.resume = resume
         self.german = german
+        self.swipe = swipe
         self.sample = sample
         self.report = report
         self.channel = channel
         _session = StateObject(wrappedValue:PlaybackSession(url:channel.url))
     }
-    var body: some View {
-        VStack(spacing:16) {
-            HStack {
-                Button {
-                    session.close(); dismiss()
-                } label: { Image(systemName:"xmark.circle.fill").font(.title2) }.accessibilityLabel("Schließen")
-                Spacer()
-                VStack { Text(channel.name).font(.headline).lineLimit(1); Text(channel.group).font(.caption).foregroundStyle(.secondary) }
-                Spacer()
-                ShareLink(item:channel.name) { Image(systemName:"square.and.arrow.up").font(.title3) }.accessibilityLabel("Sendernamen teilen")
-            }.padding()
-            NativeVideoPlayer(player:session.player).aspectRatio(16/9,contentMode:.fit)
-            HStack {
-                ForEach([-10,10],id: \.self) { delta in
-                    Button(delta < 0 ? "−10s" : "+10s") {
-                        session.player.seek(to:CMTime(seconds:max(0,session.player.currentTime().seconds+Double(delta)),preferredTimescale:600))
-                        UIImpactFeedbackGenerator(style:.light).impactOccurred()
+    @State private var locked = false
+    @State private var retries = 0
+    @State private var gravity: AVLayerVideoGravity = .resizeAspect
+    private func tr(_ en:String,_ de:String)->String { german ? de : en }
+    private func seek(_ delta:Double) {
+        let p = session.player.currentTime().seconds
+        if p.isFinite { session.player.seek(to:CMTime(seconds:max(0,p+delta),preferredTimescale:600)) }
+        UIImpactFeedbackGenerator(style:.light).impactOccurred()
+    }
+    private func savePosition() {
+        let p = session.player.currentTime().seconds
+        let d = session.player.currentItem?.duration.seconds ?? 0
+        if p.isFinite && p > 0 { report(p,d.isFinite ? d : 0,false) }
+    }
+    private var video: some View {
+        NativeVideoPlayer(player:session.player,gravity:gravity)
+            .aspectRatio(16/9,contentMode:.fit)
+            .allowsHitTesting(!locked)
+            .simultaneousGesture(SpatialTapGesture(count:2).onEnded { event in
+                if !locked { seek(event.location.x < UIScreen.main.bounds.width/2 ? -10 : 10) }
+            })
+            .simultaneousGesture(DragGesture(minimumDistance:25).onEnded { event in
+                guard !locked else { return }
+                let delta = event.translation
+                if abs(delta.width) > abs(delta.height) {
+                    if abs(delta.width)>90 && channel.category == .live {
+                        session.close()
+                        dismiss()
+                        swipe(delta.width < 0 ? 1 : -1)
                     }
+                } else if event.startLocation.x < UIScreen.main.bounds.width/2 {
+                    UIScreen.main.brightness = min(1,max(0.02,UIScreen.main.brightness-delta.height/250))
+                } else {
+                    session.player.volume = min(1,max(0,session.player.volume-Float(delta.height/250)))
                 }
+            })
+    }
+    private var tools: some View {
+        HStack {
+            Button { locked.toggle() } label: { Image(systemName:locked ? "lock.fill" : "lock.open") }
+            if !locked {
+                Button("−10s") { seek(-10) }
+                Button("+10s") { seek(10) }
                 Spacer()
                 Menu {
                     ForEach([0.5,0.75,1,1.25,1.5,1.75,2],id: \.self) { rate in
                         Button(String(rate)+"×") { session.player.defaultRate = Float(rate); session.player.rate = Float(rate) }
                     }
+                    Button("Zoom") { gravity = .resizeAspectFill }
+                    Button(tr("Fit","Einpassen")) { gravity = .resizeAspect }
+                    Button(tr("Stretch","Strecken")) { gravity = .resize }
+                    ForEach(["intro","recap"],id: \.self) { key in
+                        if let end = Double(channel.meta[key] ?? ""),end.isFinite && end>0 {
+                            Button(tr("Skip ","Überspringen · ")+key) {
+                                session.player.seek(to:CMTime(seconds:end,preferredTimescale:600))
+                            }
+                        }
+                    }
                 } label: { Image(systemName:"gearshape") }
             }
+        }
+    }
+    var body: some View {
+        ScrollView {
+        VStack(spacing:12) {
+            HStack {
+                Button {
+                    savePosition(); session.close(); dismiss()
+                } label: { Image(systemName:"xmark.circle.fill").font(.title2) }.accessibilityLabel(tr("Close","Schließen"))
+                Spacer()
+                VStack { Text(channel.name).font(.headline).lineLimit(1); Text(channel.group).font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                ShareLink(item:channel.name) { Image(systemName:"square.and.arrow.up").font(.title3) }.accessibilityLabel(tr("Share name","Sendernamen teilen"))
+            }.padding()
+            video
+            tools
             if session.expired {
                 VStack(spacing:10) {
                     Image(systemName:"moon.zzz.fill").font(.title).foregroundStyle(playerAccent)
-                    Text("Sleep-Timer abgelaufen").font(.headline)
-                    Text("Die Wiedergabe wurde beendet.").font(.subheadline).foregroundStyle(.secondary)
-                    Button("Wiedergabe starten") { failed=false; ready=false; session.play() }.buttonStyle(.borderedProminent)
+                    Text(tr("Sleep timer expired","Sleep-Timer abgelaufen")).font(.headline)
+                    Text(tr("Playback stopped.","Die Wiedergabe wurde beendet.")).font(.subheadline).foregroundStyle(.secondary)
+                    Button(tr("Start playback","Wiedergabe starten")) { failed=false; ready=false; session.play() }.buttonStyle(.borderedProminent)
                 }.padding()
             } else if failed {
-                Text("Dieser Stream kann nicht abgespielt werden. Prüfe Verbindung, Anbieter-Zugang und Videoformat.").multilineTextAlignment(.center).foregroundStyle(.secondary).padding()
-                Button("Erneut versuchen") { failed=false; ready=false; session.retry() }.buttonStyle(.borderedProminent)
+                Text(tr("Check your connection, provider access and video format.","Dieser Stream kann nicht abgespielt werden. Prüfe Verbindung, Anbieter-Zugang und Videoformat.")).multilineTextAlignment(.center).foregroundStyle(.secondary).padding()
+                Button(tr("Retry","Erneut versuchen")) { failed=false; ready=false; session.retry() }.buttonStyle(.borderedProminent)
             } else if !ready {
-                ProgressView("Stream wird geladen …").padding()
+                ProgressView(tr("Loading stream …","Stream wird geladen …")).padding()
             }
             HStack(spacing:14) {
                 Image(systemName:"pip").font(.title2).foregroundStyle(playerAccent)
                 VStack(alignment:.leading,spacing:4) {
-                    Text("Bild-in-Bild").font(.subheadline.weight(.semibold))
-                    Text(AVPictureInPictureController.isPictureInPictureSupported() ? "Tippe im Player auf das Bild-in-Bild-Symbol oder wechsle bei laufendem Video zur nächsten App." : "Auf diesem Gerät nicht verfügbar.").font(.caption).foregroundStyle(.secondary)
+                    Text(tr("Picture in Picture","Bild-in-Bild")).font(.subheadline.weight(.semibold))
+                    Text(AVPictureInPictureController.isPictureInPictureSupported() ? tr("Tap Picture in Picture or switch apps during playback.","Tippe im Player auf das Bild-in-Bild-Symbol oder wechsle bei laufendem Video zur nächsten App.") : tr("Unavailable on this device.","Auf diesem Gerät nicht verfügbar.")).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength:0)
             }.padding(15).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:16))
             if session.audioWarning {
-                Text("Hintergrundwiedergabe konnte nicht aktiviert werden.").font(.caption).foregroundStyle(.orange)
+                Text(tr("Background playback unavailable.","Hintergrundwiedergabe konnte nicht aktiviert werden.")).font(.caption).foregroundStyle(.orange)
             }
             Menu {
                 ForEach(SleepCountdown.options,id:\.self) { minutes in
-                    Button("\(minutes) Minuten") { session.scheduleSleep(minutes:minutes) }
+                    Button("\(minutes) min") { session.scheduleSleep(minutes:minutes) }
                 }
                 if session.deadline != nil {
                     Divider()
-                    Button("Timer ausschalten",role:.destructive) { session.cancelSleep() }
+                    Button(tr("Cancel timer","Timer ausschalten"),role:.destructive) { session.cancelSleep() }
                 }
             } label: {
                 HStack(spacing:14) {
@@ -178,17 +232,17 @@ struct PlayerScreen: View {
                         Text("Sleep-Timer").font(.headline).foregroundStyle(.white)
                         if let deadline=session.deadline {
                             TimelineView(.periodic(from:Date(),by:1)) { context in
-                                Text("Stoppt in " + SleepCountdown.label(until:deadline,now:context.date)).font(.caption.monospacedDigit()).foregroundStyle(playerAccent)
+                                Text(tr("Stops in ","Stoppt in ") + SleepCountdown.label(until:deadline,now:context.date)).font(.caption.monospacedDigit()).foregroundStyle(playerAccent)
                             }
-                        } else { Text("Automatisch beenden").font(.caption).foregroundStyle(.secondary) }
+                        } else { Text(tr("Stop automatically","Automatisch beenden")).font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer()
-                    Text(session.deadline == nil ? "Aus" : "Aktiv").font(.subheadline.weight(.semibold)).foregroundStyle(playerAccent)
+                    Text(session.deadline == nil ? tr("Off","Aus") : tr("On","Aktiv")).font(.subheadline.weight(.semibold)).foregroundStyle(playerAccent)
                     Image(systemName:"chevron.down").font(.caption.weight(.bold)).foregroundStyle(.secondary)
                 }.padding(15).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:16))
             }.disabled(session.expired)
             Spacer(minLength:0)
-        }.padding(.horizontal,16).background(Color.black.ignoresSafeArea())
+        }}.padding(.horizontal,16).background(Color.black.ignoresSafeArea())
         .onAppear { if !started { started=true
             if resume > 0 { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
             session.play() } }
@@ -220,7 +274,13 @@ struct PlayerScreen: View {
         .task {
             while !Task.isCancelled {
                 session.checkDeadline()
-                if session.player.currentItem?.status == .failed { failed=true }
+                if session.player.currentItem?.status == .failed {
+                    if retries < 3 {
+                        retries += 1
+                        do { try await Task.sleep(nanoseconds:2_000_000_000) } catch { break }
+                        if !session.expired { session.retry() }
+                    } else { failed=true }
+                }
                 if session.player.currentItem?.status == .readyToPlay { ready=true }
                 do { try await Task.sleep(nanoseconds:500_000_000) } catch { break }
             }
