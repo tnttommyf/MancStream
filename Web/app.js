@@ -44,7 +44,10 @@ window.library=data=>{
     if(old.size){
       const now=Date.now()
       for(const x of fresh)patch(x,{added:now})
-      if(fresh.length&&state.notify!==false)state.notes.unshift({n:fresh.length,time:now})
+      if(fresh.length&&state.notify!==false){
+        state.notes.unshift({n:fresh.length,time:now})
+        remind(now+5000,fresh.length+t(' new entries',' neue Einträge'))
+      }
     }
     book.ids=items.map(x=>x.id)
     save()
@@ -71,7 +74,7 @@ function cancel(){clearInterval(autoTimer);autoNext=null;draw()}
 function play(x){
   if(autoNext)cancel()
   patch(x,{time:Date.now()});save()
-  send('play',x.id,{position:Math.floor(rec(x).position||0),de:!!state.de})
+  send('play',x.id,{position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
 }
 function go(next,p,reset=false){
   if(reset)stack=[]
@@ -134,6 +137,7 @@ function detail(){
   let html=image(x,'detail')+'<h1>'+esc(x.name)+'</h1><b>'+esc([x.group,m.year,m.release].filter(Boolean).join(' · '))+'</b><p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>'+
     button('▶ '+(rec(x).position?t('Resume','Fortsetzen'):t('Play','Abspielen')),()=>play(x),'wide metal')+
     button((fav(x)?'★ ':'☆ ')+(x.kind==='live'?t('Favourite','Favorit'):tabs()[1]),()=>{patch(x,{fav:!fav(x)});save();draw()})
+  if(x.kind==='live')html+=epg(x,true)+button(t('TV Guide','TV-Programm'),()=>go('guide'),'wide')
   if(x.kind!=='live')html+=button(watched(x)?'✅ '+t('Watched','Gesehen'):t('Unwatched','Ungesehen'),()=>{patch(x,{done:!watched(x),position:0});save();draw()})
   if(x.kind==='series'){
     const eps=episodes(x,items)
@@ -170,17 +174,19 @@ function settingsPanel(){
     case 1:return '<div class="grid">'+colours.map((c,i)=>button('<b style="color:'+c+'">◆ '+(i+1)+'</b>',()=>set('theme',i),i===(state.theme||0)?'on':'')).join('')+'</div>'+toggle(t('Match colours to design','Farben an Design anpassen'),'match')+'<h2>Banner</h2><div class="grid">'+Array.from({length:18},(_,i)=>button('<div style="background:linear-gradient('+(15+i*19)+'deg,'+bases[i%14]+','+colours[i%14]+');padding:20px">'+(i+1)+'</div>',()=>{state.banner=i;if(state.match!==false)state.theme=i%14;set('banner',i)},i===(state.banner||0)?'on':'')).join('')+'</div>'
     case 2:return button('English (UK)',()=>set('de',false),'wide')+button('Deutsch',()=>set('de',true),'wide')
     case 3:return toggle(t('Autoplay next episode','Nächste Folge automatisch starten'),'autoplay')
-    case 4:return button(t('Favourite Channels','Lieblingssender'),()=>{go('kind','live');filter=1;draw()},'wide')
-    case 6:return toggle(t('New content','Neue Inhalte'),'notify')+button(t('Notification centre','Mitteilungen'),()=>go('notes'),'wide')
+    case 4:return television()
+    case 5:return together()
+    case 6:return '<p>'+t('Public holidays','Feiertage')+'</p><input id="holidays" placeholder="YYYY-MM-DD, …" value="'+esc(state.holidays)+'">'+toggle(t('New content','Neue Inhalte'),'notify')+button(t('Notification centre','Mitteilungen'),()=>go('notes'),'wide')
     case 7:return toggle(t('Recommendations','Empfehlungen'),'personal')
     case 8:return '<h2>'+Math.floor(Object.values(book.records).reduce((s,r)=>s+(r.seconds||0),0)/60)+' min</h2>'+items.filter(watched).length+' '+t('watched','gesehen')
-    case 9:return button(t('Clear cache','Cache leeren'),()=>send('clear'),'wide')
+    case 9:return storage()
     case 10:return '<p>MancStream V2 · '+t('Use only sources you are authorised to access.','Nur berechtigte Quellen verwenden.')+'</p>'+(ios?button('Classic iOS',()=>send('classic')):'')
     default:return '<p>'+t('Server configuration required','Serverkonfiguration erforderlich')+'</p>'
   }
 }
 function content(){
   switch(page){
+    case 'guide':return guideList()
     case 'Home':return home()
     case 'settings':return '<h1>'+settings()[param]+'</h1>'+settingsPanel()
     case 'menu':return '<h1>'+tabs()[3]+'</h1>'+settings().map((s,i)=>button(s+' ›',()=>go('settings',i),'wide')).join('')
@@ -216,7 +222,11 @@ document.addEventListener('change',e=>{
     case 'playlist':send('open',v);go('Home',null,true);break
     case 'kind':document.querySelector('#auth').hidden=v!=='provider';break
     case 'interval':set('hours',Number(v));break
-    case 'expiry':book.expiry=v;save();draw();break
+    case 'holidays':set('holidays',v);break
+    case 'expiry':
+      book.expiry=v;save()
+      if(v&&remaining(v)>=0)remind(Math.max(Date.now()+5000,new Date(v+'T09:00:00').getTime()-14*86400000),t('Playlist expires ','Playlist läuft ab ')+v)
+      draw();break
   }
 })
 document.addEventListener('input',e=>{
@@ -234,3 +244,55 @@ setInterval(()=>{
   }
 },60000)
 send('ready')
+
+let socket,room,connection='',retry
+function together(){
+  return '<p>'+t('Each person opens the same episode or film locally. Start both players at the beginning.','Beide öffnen lokal dieselbe Folge oder denselben Film. Beide Player am Anfang starten.')+'</p>'+
+    '<b>'+esc(connection)+'</b>'+(socket?button(t('Leave','Verlassen'),disconnect,'wide'):
+    '<input id="server" placeholder="wss://" value="'+esc(state.server||'')+'">'+
+    button(t('Host','Gastgeber'),()=>connectRoom({op:'host'}),'wide metal')+
+    '<input id="code" inputmode="numeric" maxlength="6" placeholder="000000">'+button(t('Join','Beitreten'),()=>connectRoom({op:'join',code:value('code')}),'wide'))
+}
+function disconnect(){
+  clearTimeout(retry)
+  const old=socket
+  socket=room=null
+  if(old?.readyState===1)old.send('{"op":"leave"}')
+  old?.close()
+  send('sync','play')
+  connection=''
+  draw()
+}
+function connectRoom(message){
+  const url=message.op==='resume'?state.server:value('server')
+  if(!/^wss:\/\/[^@\s?#]+$/.test(url))return
+  state.server=url;save()
+  let ws
+  try{ws=new WebSocket(url)}catch{return}
+  socket=ws
+  connection='…';draw()
+  ws.onopen=()=>ws.send(JSON.stringify(message))
+  ws.onmessage=e=>{
+    if(socket!==ws)return
+    const msg=JSON.parse(e.data)
+    if(msg.token){
+      room=msg
+      connection=msg.role==='host'?'Code '+msg.code:t('Connected','Verbunden')
+      draw()
+    }else if(typeof msg.play==='boolean')send('sync',msg.play?'play':'pause')
+  }
+  ws.onclose=e=>{
+    if(socket!==ws)return
+    if(room&&e.code!==1000){
+      retry=setTimeout(()=>connectRoom({op:'resume',token:room.token}),2500)
+      connection='↻'
+    }else{
+      socket=room=null
+      connection=t('Disconnected','Getrennt')
+    }
+    draw()
+  }
+}
+window.sample=(p,playing)=>{
+  if(room&&socket?.readyState===1)socket.send(JSON.stringify({p,playing}))
+}

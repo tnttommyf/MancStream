@@ -108,7 +108,17 @@ public class MainActivity extends Activity {
             case "ready":
                 js("window.boot("+JSONObject.quote(prefs.getString("state","{}"))+")");
                 open(prefs.getString("selected",""));break;
+            case "sync":if(player!=null)player.setPlayWhenReady(value.equals("play"));break;
             case "save":prefs.edit().putString("state",value).apply();break;
+            case "remind":
+                if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},7);
+                PendingIntent reminder=PendingIntent.getBroadcast(this,value.hashCode(),
+                    new Intent(this,Reminder.class).putExtra("text",value),
+                    PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+                getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,o.getLong("time"),reminder);
+                break;
+            case "guide":startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),2);break;
             case "file":startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),1);break;
             case "add":
                 if(!value.startsWith("https://"))throw new IOException();
@@ -136,9 +146,14 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(result!=RESULT_OK||request!=1||data==null)return;
+        if(result!=RESULT_OK||(request!=1&&request!=2)||data==null)return;
         io.execute(()->{
             try{
+                if(request==2){
+                    String xml=new String(limited(getContentResolver().openInputStream(data.getData())),"UTF-8");
+                    runOnUiThread(()->js("window.importGuide("+JSONObject.quote(xml)+")"));
+                    return;
+                }
                 String id=UUID.randomUUID().toString();
                 seal(file(id),limited(getContentResolver().openInputStream(data.getData())));
                 JSONObject o=new JSONObject().put("kind","file").put("name","M3U "+id.substring(0,5));
@@ -251,11 +266,14 @@ public class MainActivity extends Activity {
         });
         player.setMediaItem(MediaItem.fromUri(streams.get(id)));
         if(seconds>0)player.seekTo(seconds*1000);
-        player.prepare();player.play();handler.postDelayed(tick,5000);
+        player.prepare();player.play();handler.postDelayed(tick,1000);
     }
+    int ticks;
     final Runnable tick=new Runnable(){public void run(){
         if(player==null)return;
-        if(player.isPlaying())report(false);
+        if(player.getPlaybackState()==Player.STATE_READY)
+            js("window.sample("+player.getCurrentPosition()/1000.0+","+player.getPlayWhenReady()+")");
+        if(player.isPlaying()&&++ticks%5==0)report(false);
         handler.postDelayed(this,5000);
     }};
     void report(boolean ended){

@@ -103,10 +103,12 @@ struct PlayerScreen: View {
     @State private var started = false
     let resume: Double
     let german: Bool
+    let sample: (Double,Bool) -> Void
     let report: (Double,Double,Bool) -> Void
-    init(channel:Channel,resume:Double = 0,german:Bool = true,report:@escaping(Double,Double,Bool)->Void = {_,_,_ in}) {
+    init(channel:Channel,resume:Double = 0,german:Bool = true,sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(Double,Double,Bool)->Void = {_,_,_ in}) {
         self.resume = resume
         self.german = german
+        self.sample = sample
         self.report = report
         self.channel = channel
         _session = StateObject(wrappedValue:PlaybackSession(url:channel.url))
@@ -205,6 +207,15 @@ struct PlayerScreen: View {
             let p = session.player.currentTime().seconds
             let d = session.player.currentItem?.duration.seconds ?? 0
             if session.player.rate > 0 && p.isFinite { report(p,d.isFinite ? d : 0,false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:Notification.Name("MancSync"))) { note in
+            guard !session.expired else { return }
+            if note.object as? String == "play" { if session.player.rate == 0 { session.player.play() } }
+            else { session.player.pause() }
+        }
+        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) { _ in
+            let p = session.player.currentTime().seconds
+            if ready && p.isFinite && !session.expired { sample(p,session.player.rate > 0) }
         }
         .task {
             while !Task.isCancelled {

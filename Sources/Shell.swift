@@ -1,10 +1,12 @@
 import SwiftUI
 import WebKit
+import UserNotifications
 import Combine
 import UniformTypeIdentifiers
 
 struct Shell: View {
     @EnvironmentObject var store: LibraryStore
+    @State private var guide = false
     @State private var importing = false
     @State private var playing: Channel?
     @State private var resume = 0.0
@@ -15,7 +17,21 @@ struct Shell: View {
         Browser(web:web, store:store) { command in
             let value = command["value"] as? String ?? ""
             switch command["op"] as? String {
-            case "file": importing = true
+            case "file": guide = false; importing = true
+            case "guide": guide = true; importing = true
+            case "remind":
+                guard let ms = command["time"] as? Double else { return }
+                Task {
+                    let center = UNUserNotificationCenter.current()
+                    guard (try? await center.requestAuthorization(options:[.alert,.sound])) == true else { return }
+                    let message = UNMutableNotificationContent()
+                    message.title = "MancStream"
+                    message.body = value
+                    message.sound = .default
+                    let delay = max(1,ms/1000-Date().timeIntervalSince1970)
+                    let trigger = UNTimeIntervalNotificationTrigger(timeInterval:delay,repeats:false)
+                    try? await center.add(UNNotificationRequest(identifier:value,content:message,trigger:trigger))
+                }
             case "classic": classic = true
             case "add":
                 guard let kind = Source.Kind(rawValue:command["kind"] as? String ?? ""),
@@ -31,16 +47,25 @@ struct Shell: View {
                 resume = command["position"] as? Double ?? 0
                 german = command["de"] as? Bool ?? false
                 playing = store.channels.first { $0.id == value }
+            case "sync": NotificationCenter.default.post(name:Notification.Name("MancSync"),object:value)
             case "save": UserDefaults.standard.set(value,forKey:"v2.library")
             case "clear": URLCache.shared.removeAllCachedResponses()
             default: break
             }
         }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) {
-            if let file = try? $0.get() { store.importFile(file) }
+            guard let file = try? $0.get() else { return }
+            if !guide { store.importFile(file); return }
+            let access = file.startAccessingSecurityScopedResource()
+            defer { if access { file.stopAccessingSecurityScopedResource() } }
+            guard let size = try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+                  size <= 50000000,let xml = try? String(contentsOf:file,encoding:.utf8) else { return }
+            web.callAsyncJavaScript("window.importGuide(xml)",arguments:["xml":xml],in:nil,in:.page,completionHandler:nil)
         }
         .fullScreenCover(item:$playing) { item in
-            PlayerScreen(channel:item,resume:resume,german:german) { position,duration,ended in
+            PlayerScreen(channel:item,resume:resume,german:german,sample:{ p,running in
+                web.callAsyncJavaScript("window.sample(p,running)",arguments:["p":p,"running":running],in:nil,in:.page,completionHandler:nil)
+            }) { position,duration,ended in
                 web.callAsyncJavaScript("window.progress(id,p,d,end)",arguments:["id":item.id,"p":position,"d":duration,"end":ended],in:nil,in:.page,completionHandler:nil)
             }
         }

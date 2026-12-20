@@ -1,0 +1,31 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const {indexItems,match,episodes,unique,remaining,quiet}=require('../Web/library')
+const items=indexItems(['Eden S02E03','Eden S01E11','Eden 1x02','Lost S01E01'].map(name=>({name,kind:'series',group:'Drama',meta:{cast:'Müller',director:'Jenny'}})))
+test('names, metadata, group and typo search',()=>{
+  for(const q of ['muller','jenny','derama','edne','eden drama','jenn'])assert.ok(match(items[0],q),q)
+  assert.equal(match(items[0],'film'),false)
+})
+test('numeric episode order and distinct series',()=>{
+  assert.deepEqual(episodes(items[0],items).map(x=>x.ep),[2,11,3])
+  assert.equal(unique(items,x=>x.show).length,2)
+})
+test('expiry and quiet hours',()=>{
+  assert.equal(remaining('2026-04-04',new Date(2026,2,21)),14)
+  assert.ok(quiet(new Date(2026,2,20,21)))
+  assert.ok(!quiet(new Date(2026,2,21,21)))
+  assert.ok(quiet(new Date(2026,2,21,22)))
+  assert.ok(!quiet(new Date(2026,2,20,21),true))
+})
+const fs=require('node:fs')
+const vm=require('node:vm')
+const env={window:{},crypto:globalThis.crypto,TextEncoder,TextDecoder,atob,btoa}
+vm.runInNewContext(fs.readFileSync('Web/extras.js','utf8'),env)
+test('XMLTV offset',()=>{
+  assert.equal(env.xmlDate('20260101120000 +0200'),Date.parse('2026-01-01T10:00Z'))
+})
+test('backup round trip and rejection on wrong password',async()=>{
+  const text=await env.archive('test-password',{records:{a:{done:true}}})
+  assert.equal((await env.unarchive('test-password',text)).records.a.done,true)
+  await assert.rejects(env.unarchive('different-password',text))
+})
