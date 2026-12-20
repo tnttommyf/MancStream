@@ -44,3 +44,17 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ConnectionClosed):
                     await ws.recv()
         await room.close()
+
+class SyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_isolation(self):
+        import sync
+        async with serve(sync.sync,'127.0.0.1',0) as server:
+            url='ws://127.0.0.1:'+str(server.sockets[0].getsockname()[1])
+            async def message(**kwargs):
+                async with connect(url) as ws:
+                    await ws.send(json.dumps(kwargs))
+                    return await ws.recv()
+            self.assertEqual(await message(token='a'*64,data='MS1.test.blob.data'),'ok')
+            self.assertEqual(await message(token='b'*64),'')
+            self.assertEqual(await message(token='a'*64),'MS1.test.blob.data')
+            sync.cache.clear()

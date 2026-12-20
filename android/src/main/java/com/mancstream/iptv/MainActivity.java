@@ -130,6 +130,19 @@ public class MainActivity extends Activity {
             case "open":case "update":open(value);break;
             case "clear":web.clearCache(true);break;
             case "preview":preview(o.getJSONArray("ids"));break;
+            case "extra":
+                for(int i=0;i<items.length();i++){
+                    JSONObject item=items.getJSONObject(i);
+                    if(!value.equals(item.getString("id")))continue;
+                    String address=item.getJSONObject("meta").optString(o.has("start")?"catchup-source":"trailer")
+                        .replace("{utc}",Long.toString(o.optLong("start"))).replace("{duration}",Long.toString(o.optLong("duration")));
+                    if(address.startsWith("https://")){
+                        streams.put("extra",address);
+                        play("extra",0,o.optBoolean("de"),o);
+                    }
+                    break;
+                }
+                break;
             case "play":if(streams.containsKey(value))play(value,o.optLong("position"),o.optBoolean("de"),o);break;
         }
     }
@@ -178,8 +191,20 @@ public class MainActivity extends Activity {
                 JSONArray list=load(source,id,urls);
                 if(list.length()==0)throw new IOException();
                 runOnUiThread(()->{if(token==generation){items=list;streams=urls;publish(false,false);}});
+                if(source.optString("kind").equals("provider"))account(source,id);
             }catch(Exception e){runOnUiThread(()->{if(token==generation)publish(false,true);});}
         });
+    }
+    void account(JSONObject source,String id){
+        try{
+            String url=source.getString("value").replaceAll("/+$","")+"/player_api.php?username="+android.net.Uri.encode(source.getString("user"))+"&password="+android.net.Uri.encode(source.getString("pass"));
+            HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
+            c.setConnectTimeout(5000);c.setReadTimeout(5000);
+            try{
+                JSONObject info=new JSONObject(new String(limited(c.getInputStream()),"UTF-8")).getJSONObject("user_info");
+                runOnUiThread(()->js("window.account("+JSONObject.quote(id)+","+info.optLong("exp_date")+","+info.optInt("max_connections")+","+info.optInt("active_cons")+")"));
+            }finally{c.disconnect();}
+        }catch(Exception ignored){ /* Optional provider information */ }
     }
     JSONArray load(JSONObject o,String id,Map<String,String> urls)throws Exception{
         String kind=o.getString("kind"), address=o.optString("value");
@@ -227,7 +252,7 @@ public class MainActivity extends Activity {
                 String tag=(group+" "+u.getPath()).toLowerCase(Locale.ROOT);
                 String type=tag.contains("serie")?"series":tag.matches(".*(movie|film|vod|kino|cinema).*")?"movies":"live";
                 JSONObject clean=new JSONObject();
-                for(String k:new String[]{"cast","director","year","plot","release","tvg-id","trailer","intro","recap"})if(meta.has(k))clean.put(k,meta.get(k));
+                for(String k:new String[]{"cast","director","year","plot","release","tvg-id","catchup-source","trailer","intro","recap"})if(meta.has(k))clean.put(k,meta.get(k));
                 if(urls.put(key,u.toString())==null)list.put(new JSONObject().put("name",name.isEmpty()?meta.optString("tvg-name","Stream"):name)
                     .put("group",group).put("kind",type).put("id",key).put("meta",clean).put("logo",meta.optString("tvg-logo")));
                 meta=new JSONObject();name="";

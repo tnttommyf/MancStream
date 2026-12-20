@@ -29,3 +29,8 @@ test('backup round trip and rejection on wrong password',async()=>{
   assert.equal((await env.unarchive('test-password',text)).records.a.done,true)
   await assert.rejects(env.unarchive('different-password',text))
 })
+test('portable snapshot uses only records and maps the two native SHA-256 representations',()=>{
+  const id='ff'.repeat(32)
+  env.book={records:{[Buffer.from(id,'hex').toString('base64')]:{fav:true}},address:'private',password:'secret'}
+  assert.equal(JSON.stringify(env.snapshot()),JSON.stringify({records:{[id]:{fav:true}}}))
+})

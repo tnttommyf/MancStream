@@ -79,7 +79,7 @@ async function backup(restore){
       if(!imported.records||typeof imported.records!=='object')throw Error()
       const records={}
       for(const x of items){
-        const r=imported.records[x.id]
+        const r=imported.records[portableId(x.id)]||imported.records[x.id]
         if(!r)continue
         records[x.id]={}
         for(const k of ['time','duration','position','seconds','added'])if(Number.isFinite(r[k]))records[x.id][k]=r[k]
@@ -88,7 +88,7 @@ async function backup(restore){
       book.records={...book.records,...records};save()
       document.querySelector('#result').textContent='✓ '+Object.keys(records).length
     }else{
-      field.value=await archive(pass,{records:book.records})
+      field.value=await archive(pass,snapshot())
       field.focus();field.select()
     }
   }catch{document.querySelector('#result').textContent=t('Check password, backup and device encryption support','Passwort, Backup und Geräteunterstützung prüfen')}
@@ -96,7 +96,8 @@ async function backup(restore){
 function storage(){
   return button(t('Clear cache','Cache leeren'),()=>send('clear'),'wide')+'<p>'+t('Current playlist history, progress and favourites. Copy the encrypted text to a safe place. Restore merges matching entries.','Verlauf, Fortschritt und Favoriten der aktuellen Playlist. Verschlüsselten Text sicher kopieren. Wiederherstellung führt passende Einträge zusammen.')+'</p>'+
     '<input id="secret" type="password" placeholder="'+t('Password (10+ characters)','Passwort (ab 10 Zeichen)')+'"><textarea id="archive" class="wide" rows="6"></textarea><p id="result"></p>'+
-    button('Backup',()=>backup(false))+button(t('Restore','Wiederherstellen'),()=>backup(true))
+    button('Backup',()=>backup(false))+button(t('Restore','Wiederherstellen'),()=>backup(true))+
+    '<h2>Sync</h2><input id="syncURL" placeholder="wss://…/sync"><p>'+t("Use a unique random passphrase (16+ characters). Upload replaces the remote snapshot for 24 hours.","Einmaliges zufälliges Passwort verwenden (ab 16 Zeichen). Upload ersetzt den Stand auf dem Server für 24 Stunden.")+'</p>'+button(t("Upload","Senden"),()=>syncData(true))+button(t("Download","Empfangen"),()=>syncData(false))
 }
 window.expand=id=>{const x=itemMap.get(id);if(x)play(x)}
 function preview(xs,n){
@@ -116,4 +117,56 @@ window.swipe=(id,direction)=>{
   if(x?.kind!=='live')return
   const list=items.filter(y=>y.kind==='live'&&y.group===x.group)
   play(list[(list.indexOf(x)+direction+list.length)%list.length])
+}
+function catchup(x){
+  if(!x.meta['catchup-source'])return ''
+  const past=programmes(x).filter(p=>p.end<=Date.now()).slice(-20).reverse()
+  return past.length?'<h2>Catch-up</h2>'+past.map(p=>button('▶ '+esc(p.title),()=>send('extra',x.id,{start:Math.floor(p.start/1000),duration:Math.floor((p.end-p.start)/1000),de:!!state.de}),'wide')).join(''):''
+}
+window.account=(id,expiry,max,active)=>{
+  if(id!==lib.selected)return
+  if(max>0)book.max=max
+  book.active=active
+  if(expiry>0&&Number.isFinite(new Date(expiry*1000).getTime())){
+    const date=localDay(new Date(expiry*1000))
+    if(date!==book.expiry&&remaining(date)>=0&&state.notify!==false)
+      remind(Math.max(Date.now()+5000,expiry*1000-14*86400000),t('Playlist expires ','Playlist läuft ab ')+date)
+    book.expiry=date
+  }
+  save()
+  if(page==='settings'&&param===0)draw()
+}
+function portableId(id){
+  if(/^[a-f0-9]{64}$/.test(id))return id
+  try{return [...atob(id)].map(c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('')}catch{return id}
+}
+function snapshot(){
+  return {records:Object.fromEntries(Object.entries(book.records).map(([id,r])=>[portableId(id),r]))}
+}
+async function syncData(upload){
+  const password=value('secret'),url=value('syncURL'),target=lib.selected
+  const result=document.querySelector('#result')
+  try{
+    if(password.length<16||!/^wss:\/\/[^@\s?#]+$/.test(url)||!target)throw Error()
+    const bytes=new TextEncoder()
+    const key=await crypto.subtle.importKey('raw',bytes.encode(password),'PBKDF2',false,['deriveBits'])
+    const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:bytes.encode('MancStream-v2-sync'),iterations:600000,hash:'SHA-256'},key,256)
+    const token=[...new Uint8Array(bits)].map(n=>n.toString(16).padStart(2,'0')).join('')
+    const data=upload?await archive(password,snapshot()):undefined
+    const reply=await new Promise((resolve,reject)=>{
+      const s=new WebSocket(url)
+      const timer=setTimeout(()=>{s.close();reject()},15000)
+      s.onopen=()=>s.send(JSON.stringify({token,data}))
+      s.onmessage=e=>{clearTimeout(timer);resolve(e.data);s.close()}
+      s.onclose=()=>{clearTimeout(timer);reject()}
+    })
+    if(target!==lib.selected||!reply)throw Error()
+    if(upload){
+      if(reply!=='ok')throw Error()
+      result.textContent='✓'
+    }else{
+      document.querySelector('#archive').value=reply
+      await backup(true)
+    }
+  }catch{result.textContent=t('Check server and passphrase (16+ characters)','Server und Passwort prüfen (ab 16 Zeichen)')}
 }

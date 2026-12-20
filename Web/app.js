@@ -75,7 +75,7 @@ window.progress=(id,p,d,end)=>{
 function cancel(){clearInterval(autoTimer);autoNext=null;draw()}
 function play(x){
   if(autoNext)cancel()
-  patch(x,{time:Date.now()});save()
+  patch(x,{time:Date.now(),done:x.kind==='live'?false:rec(x).done});save()
   send('play',x.id,{intro:Number(x.meta.intro)||0,recap:Number(x.meta.recap)||0,position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
 }
 function go(next,p,reset=false){
@@ -141,7 +141,8 @@ function detail(){
   let html=image(x,'detail')+'<h1>'+esc(x.name)+'</h1><b>'+esc([x.group,m.year,m.release].filter(Boolean).join(' · '))+'</b><p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>'+
     button('▶ '+(rec(x).position?t('Resume','Fortsetzen'):t('Play','Abspielen')),()=>play(x),'wide metal')+
     button((fav(x)?'★ ':'☆ ')+(x.kind==='live'?t('Favourite','Favorit'):tabs()[1]),()=>{patch(x,{fav:!fav(x)});save();draw()})
-  if(x.kind==='live')html+=epg(x,true)+button(t('TV Guide','TV-Programm'),()=>go('guide'),'wide')
+  if(x.meta.trailer)html+=button('Trailer',()=>send('extra',x.id,{de:!!state.de}))
+  if(x.kind==='live')html+=epg(x,true)+catchup(x)+button(t('TV Guide','TV-Programm'),()=>go('guide'),'wide')
   if(x.kind!=='live')html+=button(watched(x)?'✅ '+t('Watched','Gesehen'):t('Unwatched','Ungesehen'),()=>{patch(x,{done:!watched(x),position:0});save();draw()})
   if(x.kind==='series'){
     const eps=episodes(x,items)
@@ -160,7 +161,7 @@ const value=id=>document.getElementById(id)?.value||''
 function playlists(){
   return picker()+lib.sources.map(s=>'<div class="line"><strong>'+esc(s.name)+'</strong>'+button(t('Delete','Löschen'),()=>go('delete',s),'link')+'</div>').join('')+
     '<h2>'+t('Refresh on launch and every','Beim Start und alle')+'</h2><select id="interval">'+[3,6,12,24,48,62].map(n=>'<option '+((state.hours||24)==n?'selected':'')+' value="'+n+'">'+n+' h</option>').join('')+'</select>'+
-    (lib.selected?'<h2>'+t('Stream limit','Stream-Limit')+'</h2><input id="max" type="number" min="1" value="'+esc(book.max)+'"><h2>'+t('Expiry','Ablaufdatum')+'</h2><input id="expiry" type="date" value="'+esc(book.expiry)+'">'+(book.expiry?remaining(book.expiry)+t(' days',' Tage'):'')+button(t('Check connection','Verbindung prüfen'),()=>send('update',lib.selected),'wide'):'')+
+    (lib.selected?'<h2>'+t('Stream limit','Stream-Limit')+' · '+(book.active??'–')+' '+t('active','aktiv')+'</h2><input id="max" type="number" min="1" value="'+esc(book.max)+'"><h2>'+t('Expiry','Ablaufdatum')+'</h2><input id="expiry" type="date" value="'+esc(book.expiry)+'">'+(book.expiry?remaining(book.expiry)+t(' days',' Tage'):'')+button(t('Check connection','Verbindung prüfen'),()=>send('update',lib.selected),'wide'):'')+
     '<h2>'+t('Add playlist','Playlist hinzufügen')+'</h2><select id="kind"><option value="link">M3U / M3U8</option><option value="provider">Xtream Codes</option><option value="direct">Direct</option></select>'+
     '<input id="name" placeholder="Name"><input id="address" type="url" autocomplete="off" placeholder="https://"><div id="auth" hidden><input id="user" placeholder="'+t('Username','Benutzername')+'"><input id="pass" type="password" placeholder="'+t('Password','Passwort')+'"></div><p id="validation"></p>'+
     button(t('Save','Speichern'),()=>{

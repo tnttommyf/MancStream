@@ -55,6 +55,16 @@ struct Shell: View {
             case "preview":
                 let ids = (command["ids"] as? [String] ?? []).prefix(4)
                 previews = ids.compactMap { id in store.channels.first { $0.id == id && $0.category == .live } }
+            case "extra":
+                guard let original = store.channels.first(where: { $0.id == value }) else { return }
+                let start = command["start"] as? Int
+                let template = original.meta[start == nil ? "trailer" : "catchup-source"] ?? ""
+                let expanded = template.replacingOccurrences(of:"{utc}",with:String(start ?? 0))
+                    .replacingOccurrences(of:"{duration}",with:String(command["duration"] as? Int ?? 0))
+                guard let url = Playlist.webURL(expanded),url.scheme == "https" else { return }
+                german = command["de"] as? Bool ?? false
+                previews = []; resume = 0
+                playing = Channel(name:original.name,group:original.group,url:url,logo:nil)
             case "play":
                 previews = []
                 resume = command["position"] as? Double ?? 0
@@ -124,8 +134,27 @@ struct Browser: UIViewRepresentable {
                 sendLibrary()
             } else { parent.action(cmd) }
         }
+        func loadAccount(_ source: Source) async {
+            guard let url = try? Playlist.providerURL(server:source.address,username:source.username,password:source.password),
+                  url.scheme == "https",var components = URLComponents(url:url,resolvingAgainstBaseURL:false) else { return }
+            components.path = String(components.path.dropLast(7))+"player_api.php"
+            components.percentEncodedQuery = components.percentEncodedQuery?.components(separatedBy:"&type=").first
+            guard let endpoint = components.url else { return }
+            let session = URLSession(configuration:.ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            guard let (data,_) = try? await session.data(from:endpoint),data.count < 1000000,
+                  let object = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+                  let info = object["user_info"] as? [String:Any] else { return }
+            func number(_ key:String)->Int { Int(String(describing:info[key] ?? "0")) ?? 0 }
+            parent.web.callAsyncJavaScript("window.account(id,expiry,max,active)",arguments:[
+                "id":source.id.uuidString,"expiry":number("exp_date"),"max":number("max_connections"),"active":number("active_cons")
+            ],in:nil,in:.page,completionHandler:nil)
+        }
         func sendLibrary() {
             let store = parent.store
+            if !store.loading,!store.channels.isEmpty,let source = store.selected,source.kind == .provider {
+                Task { await loadAccount(source) }
+            }
             let entries = store.channels.map { item -> [String:Any] in
                 ["id":item.id,"name":item.name,"group":item.group,"logo":item.logo?.absoluteString ?? "",
                  "kind":item.category == .series ? "series" : item.category == .movies ? "movies" : "live",
