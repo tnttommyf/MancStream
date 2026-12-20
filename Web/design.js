@@ -54,7 +54,7 @@ const upcoming=['Clean Rose Gold','Clean Ice Blue','Clean Black Gold','Clean Neo
 let sentAccent
 function applyTheme(){
   let [base,accent,glow]=(metals[state.banner]||metals[0]).split(' ').map(v=>'#'+v)
-  if(state.match===false){
+  if(state.match===false||state.match==null&&state.theme!=null&&state.theme!==matches[state.banner||0]){
     base=profiles[state.profile]||bases[state.theme]||bases[0]
     accent=/^#[0-9a-f]{6}$/i.test(state.custom)?state.custom:colours[state.theme]||colours[0]
     glow=accent
@@ -86,7 +86,7 @@ function designPanel(){
     if(pendingSlots.has(i+1))return pendingCard(file)
     const label=(selected===i?'✓ ':'')+file.slice(3,-4)
     return button(bannerImage(i)+'<span>'+label+'</span>',()=>{
-      if(state.match!==false)state.theme=matches[i]
+      if(state.match!==false){state.match=true;state.theme=matches[i]}
       set('banner',i)
     },selected===i?'on':'')
   }

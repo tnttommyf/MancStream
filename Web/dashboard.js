@@ -40,8 +40,10 @@ function statistics(){
   const month=total(Object.entries(days).filter(([key])=>key.startsWith(localDay(today).slice(0,7))).map(([,v])=>total(v)))
   const tile=(label,n)=>'<div><small>'+label+'</small><br><strong>'+n+'</strong></div>'
   const times=Object.values(days)
+  const historical=Object.values(book.records).reduce((sum,r)=>sum+(r.seconds||0),0)
+  const legacy=Math.max(0,historical-total(times.map(total)))
   const counts=Object.entries(book.records).filter(([,r])=>r.done)
-  return '<div class="metrics">'+tile(t('Total','Gesamt'),duration(total(times.map(total))))+
+  return (legacy>1?'<p>'+t('Earlier estimate, excluded from measured time','Frühere Schätzung, nicht in der Messung enthalten')+' · '+duration(legacy)+'</p>':'')+'<div class="metrics">'+tile(t('Total','Gesamt'),duration(total(times.map(total))))+
     tile(t('Today','Heute'),duration(total(days[localDay(today)])))+tile(t('This week','Diese Woche'),duration(total(week)))+
     tile(t('This month','Dieser Monat'),duration(month))+
     Object.entries(kinds()).map(([k,label])=>tile(label,duration(total(times.map(v=>v[k]||0))))).join('')+
@@ -145,6 +147,8 @@ function searchNow(q){
   const out=document.querySelector('#results')
   if(!out)return false
   document.querySelector('#browse').hidden=!!q
+  if(!out.dataset.actions)out.dataset.actions=String(actions.length)
+  actions.length=Number(out.dataset.actions)
   const rows=q?items.filter(x=>(page==='Home'||x.kind===param)&&match(x,q)):[]
   out.innerHTML=q?Object.entries(kinds()).map(([k,label])=>shelf(label,rows.filter(x=>x.kind===k))).join('')||t('No entries','Keine Einträge'):''
   observeCovers()

@@ -480,8 +480,11 @@ struct PlayerScreen: View {
                         if code == NSURLErrorTimedOut { issue=tr("Stream timed out.","Zeitüberschreitung beim Stream.") }
                         else if code == NSURLErrorNotConnectedToInternet { issue=tr("No internet connection.","Keine Internetverbindung.") }
                         else if code == NSURLErrorCannotConnectToHost { issue=tr("Cannot reach the provider.","Anbieter nicht erreichbar.") }
+                        else if code == -1022 {issue=tr("iOS blocked an insecure connection.","iOS blockiert eine unsichere Verbindung.")}
+                        else if code == -1200 || code == -1202 {issue=tr("TLS or certificate error.","TLS- oder Zertifikatsfehler.")}
                         else if code == NSURLErrorHTTPTooManyRedirects { issue=tr("Redirect loop.","Weiterleitungsschleife.") }
                         else if [401,403].contains(status) { issue=tr("Stream access denied","Streamzugriff verweigert")+" (HTTP "+String(status)+")" }
+                        else if status==416 { issue=tr("The provider rejected the requested byte range.","Der Anbieter hat den angeforderten Dateibereich abgelehnt.") }
                         else if status==404 { issue=tr("Stream missing. Refresh the playlist.","Stream fehlt. Playlist aktualisieren.")+" (404)" }
                         else if status>=400 { issue="HTTP "+String(status) }
                         else if [-11828,-11829,-11833,-11838].contains(error?.code ?? 0) { issue=tr("AVPlayer cannot open this format or codec.","AVPlayer kann dieses Format oder diesen Codec nicht öffnen.") }

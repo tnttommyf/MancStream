@@ -7,7 +7,7 @@ video libx264 h264.mkv
 video libx264 h264.mov
 video libx264 h264.m4v
 video libx264 h264.ts
-video libx264 -hls_time 2 hls.m3u8
+video libx264 -g 12 -hls_time 1 hls.m3u8
 video libx265 -x265-params log-level=error:pools=1 -tag:v hvc1 hevc.mp4
 video libaom-av1 -cpu-used 8 av1.mp4
 video libvpx vp8.webm

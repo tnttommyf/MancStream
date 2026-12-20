@@ -53,11 +53,12 @@ window.library=data=>{
       for(const row of items)if(row.meta.parentID)loadedSeries.add(row.meta.parentID)
     }
     updated=Date.now()
+    const previousIDs=book.ids
     const fresh=reconcile(book,items.filter(x=>!x.meta.parentID))
     const prior=book.shows?new Set(book.shows):null
     book.counts=totals(items)
     book.shows=[...new Set(items.filter(x=>x.kind==='series'&&!x.meta.parentID).map(x=>x.meta.seriesID?x.id:x.show))]
-    if(lib.stage&& !['restore','get_series_info'].includes(lib.stage)&&!lib.warning)notifyImport(fresh,prior)
+    if(lib.stage&& !['restore','get_series_info'].includes(lib.stage)&&!lib.warning)notifyImport(previousIDs?.length?fresh:items,prior)
     if(fresh.length&&!lib.warning&&lib.stage!=='restore'){
       const now=Date.now()
       for(const x of fresh)patch(x,{added:now})
@@ -75,7 +76,7 @@ window.progress=(id,p,d,end)=>{
   const x=itemMap.get(id)
   if(!x)return
   const r=rec(x)
-  if(!end&&p<=0&&x.kind!=='live')return
+  if(!end&&p<=0)return
   patch(x,{position:x.kind==='live'||end?0:p,duration:d,time:Date.now(),done:!!end,hidden:false})
   save()
   if(end&&x.kind==='series'&&state.autoplay!==false){

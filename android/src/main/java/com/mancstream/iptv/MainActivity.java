@@ -100,6 +100,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         web=new WebView(this);
         root.addView(web);
         web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setSupportZoom(false);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.setWebViewClient(new WebViewClient(){
@@ -285,6 +286,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 open(value.equals(selected)?"":selected);break;
             case "open":open(value);break;
             case "update":open(value,true);break;
+            case "accent":if(value.matches("[0-9a-fA-F]{6}"))accent=android.graphics.Color.parseColor("#"+value);break;
             case "cancelSleep":setClock(0);break;
             case "artwork":artwork(o);break;
             case "clear":
@@ -603,6 +605,56 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private final ArrayList<JSONObject> stations=new ArrayList<>();
     private int stationIndex, attempts, mediaGeneration;
     private ListView stationPanel;
+    private int accent=0xff2edfd4;
+    private LinearLayout libraryPanel;
+    private PlayerView surface;
+    private Button clockButton;
+    private boolean full;
+    private final ArrayList<JSONObject> displayed=new ArrayList<>();
+    private void updateTimer(){
+        if(clockButton==null)return;
+        long remaining=Math.max(0,(deadline-System.currentTimeMillis()+999)/1000);
+        clockButton.setText(remaining==0?"☾":String.format(Locale.ROOT,"☾ %d:%02d",remaining/60,remaining%60));
+    }
+    private void layoutPlayer(){
+        if(player==null||surface==null||clockButton==null)return;
+        boolean pip=isInPictureInPictureMode();
+        boolean split=!pip&&!full&&!mini&&libraryPanel!=null;
+        int height=split?Math.min(video.getWidth()*9/16,video.getHeight()*42/100):-1;
+        if(height==0)return;
+        surface.setLayoutParams(new FrameLayout.LayoutParams(-1,height,Gravity.TOP));
+        if(libraryPanel!=null){
+            FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(split?-1:Math.min(dp(350),video.getWidth()*3/4),-1,Gravity.RIGHT);
+            params.topMargin=split?height:dp(52);
+            libraryPanel.setLayoutParams(params);
+            libraryPanel.setVisibility(split?View.VISIBLE:View.GONE);
+        }
+        clockButton.setVisibility(pip?View.GONE:View.VISIBLE);
+    }
+    @Override public void onPictureInPictureModeChanged(boolean pip,android.content.res.Configuration config){
+        super.onPictureInPictureModeChanged(pip,config);
+        layoutPlayer();
+    }
+    private final android.util.LruCache<String,android.graphics.Bitmap> logos=new android.util.LruCache<>(64);
+    private void loadStationIcon(ImageView icon,String address){
+        icon.setTag(address);
+        icon.setImageResource(getApplicationInfo().icon);
+        if(!address.startsWith("https://")&&!address.startsWith("http://"))return;
+        android.graphics.Bitmap cached=logos.get(address);
+        if(cached!=null){icon.setImageBitmap(cached);return;}
+        artwork.execute(()->{
+            try{
+                HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
+                c.setConnectTimeout(2500);c.setReadTimeout(2500);
+                try(InputStream in=c.getInputStream()){
+                    android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
+                    options.inSampleSize=4;
+                    android.graphics.Bitmap image=android.graphics.BitmapFactory.decodeStream(in,null,options);
+                    if(image!=null){logos.put(address,image);runOnUiThread(()->{if(address.equals(icon.getTag()))icon.setImageBitmap(image);});}
+                }finally{c.disconnect();}
+            }catch(IOException ignored){}
+        });
+    }
     private LinearLayout stationNotice;
     private TextView stationName;
     private ImageView stationLogo;
@@ -623,11 +675,11 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         }
     }
     private void stepStation(int step){
-        if(!stations.isEmpty())tune((stationIndex+step+stations.size())%stations.size());
+        if(!stations.isEmpty())tune(stationIndex<0?(step>0?0:stations.size()-1):(stationIndex+step+stations.size())%stations.size());
     }
     private void tune(int index){
         if(player==null||index<0||index>=stations.size())return;
-        stationPanel.setVisibility(View.GONE);
+        if(full)libraryPanel.setVisibility(View.GONE);
         String id=stations.get(index).optString("id");
         if(id.equals(current)||!streams.containsKey(id))return;
         report(false);
@@ -637,6 +689,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         player.clearMediaItems();
         current=id;
         stationIndex=index;
+        stationPanel.invalidateViews();
         player.setMediaItem(MediaItem.fromUri(streams.get(id)));
         player.prepare();
         player.play();
@@ -644,7 +697,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         video.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
     private void announceStation(){
-        if(stations.isEmpty()||stationNotice==null)return;
+        if(stations.isEmpty()||stationNotice==null||stationIndex<0)return;
         final int generation=mediaGeneration;
         JSONObject station=stations.get(stationIndex);
         String name=station.optString("name");
@@ -675,16 +728,17 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         handler.postDelayed(()->{if(mediaGeneration==generation)stationNotice.setVisibility(View.GONE);},3200);
     }
     private void toggleStations(){
-        if(stationPanel==null)return;
-        if(stationPanel.getVisibility()==View.VISIBLE){stationPanel.setVisibility(View.GONE);return;}
-        stationPanel.setVisibility(View.VISIBLE);
-        stationPanel.setSelection(stationIndex);
+        if(libraryPanel==null)return;
+        if(!full){full=true;layoutPlayer();return;}
+        if(libraryPanel.getVisibility()==View.VISIBLE){libraryPanel.setVisibility(View.GONE);return;}
+        libraryPanel.setVisibility(View.VISIBLE);
+        stationPanel.setSelection(Math.max(0,displayed.indexOf(byId.get(current))));
         stationPanel.invalidateViews();
     }
-    private void installControls(boolean de){
+    private void installControls(boolean de,JSONArray stars){
         loadingBox=new LinearLayout(this);
         loadingBox.setGravity(Gravity.CENTER);
-        loadingBox.setBackgroundColor(0xbb071426);
+        loadingBox.setBackgroundColor(0xcc000000);
         loadingText=new TextView(this);
         loadingText.setPadding(dp(8),dp(8),dp(8),dp(8));
         loadingText.setText(de?"Stream wird geladen …":"Loading stream …");
@@ -705,7 +759,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         video.addView(bar,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
         stationNotice=new LinearLayout(this);
         stationNotice.setGravity(Gravity.CENTER_VERTICAL);
-        stationNotice.setBackgroundColor(0xd9071426);
+        stationNotice.setBackgroundColor(0xe0000000);
         stationLogo=new ImageView(this);
         stationName=new TextView(this);
         stationName.setMaxLines(3);
@@ -715,26 +769,75 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         FrameLayout.LayoutParams info=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
         info.topMargin=dp(55);
         video.addView(stationNotice,info);
+        libraryPanel=new LinearLayout(this);
+        libraryPanel.setOrientation(LinearLayout.VERTICAL);
+        libraryPanel.setBackgroundColor(0xf2090b10);
+        LinearLayout filters=new LinearLayout(this);
+        EditText search=new EditText(this);
+        search.setSingleLine();search.setHint(de?"Suche":"Search");search.setHintTextColor(0xffcccccc);search.setTextColor(0xffffffff);
+        filters.addView(search,new LinearLayout.LayoutParams(0,-2,1));
+        Button groups=new Button(this);groups.setText("☰");filters.addView(groups);
+        Button favourites=new Button(this);favourites.setText("★");favourites.setTextColor(accent);filters.addView(favourites);
+        libraryPanel.addView(filters);
         stationPanel=new ListView(this);
-        stationPanel.setBackgroundColor(0xf2071426);
+        libraryPanel.addView(stationPanel,new LinearLayout.LayoutParams(-1,0,1));
+        displayed.clear();displayed.addAll(stations);
         stationPanel.setAdapter(new BaseAdapter(){
-            public int getCount(){return stations.size();}
-            public Object getItem(int i){return stations.get(i);}
+            public int getCount(){return displayed.size();}
+            public Object getItem(int i){return displayed.get(i);}
             public long getItemId(int i){return i;}
             public View getView(int i,View recycled,ViewGroup parent){
-                TextView text=recycled==null?new TextView(MainActivity.this):(TextView)recycled;
-                text.setText((stationIndex==i?"▶  ":"")+stations.get(i).optString("name"));
-                text.setTextColor(stationIndex==i?0xffffafc9:0xffffffff);
-                text.setBackgroundColor(stationIndex==i?0x443c6c99:0x00000000);
-                text.setPadding(dp(16),dp(15),dp(12),dp(15));
-                return text;
+                LinearLayout row=(LinearLayout)recycled;
+                if(row==null){
+                    row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.addView(new ImageView(MainActivity.this),dp(48),dp(36));
+                    row.addView(new TextView(MainActivity.this));
+                }
+                JSONObject entry=displayed.get(i);
+                boolean active=current.equals(entry.optString("id"));
+                loadStationIcon((ImageView)row.getChildAt(0),entry.optString("logo"));
+                TextView text=(TextView)row.getChildAt(1);
+                text.setText((active?"▶  ":"")+entry.optString("name"));
+                text.setTextColor(active?accent:0xffffffff);
+                row.setBackgroundColor(active?(accent&0xffffff)|0x33000000:0);
+                text.setPadding(dp(12),dp(14),dp(8),dp(14));
+                return row;
             }
         });
-        stationPanel.setOnItemClickListener((parent,cell,i,key)->tune(i));
-        stationPanel.setVisibility(View.GONE);
-        FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(Math.min(dp(340),root.getWidth()*2/3),-1,Gravity.RIGHT);
-        panel.topMargin=dp(52);
-        video.addView(stationPanel,panel);
+        Runnable filter=()->{
+            String term=search.getText().toString().toLowerCase(Locale.ROOT);
+            displayed.clear();
+            for(JSONObject row:stations)if(row.optString("name").toLowerCase(Locale.ROOT).contains(term))displayed.add(row);
+            ((BaseAdapter)stationPanel.getAdapter()).notifyDataSetChanged();
+        };
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){}
+            public void afterTextChanged(android.text.Editable s){filter.run();}
+        });
+        groups.setOnClickListener(v->{
+            PopupMenu popup=new PopupMenu(this,v);
+            Set<String> names=new TreeSet<>();
+            for(JSONObject row:byId.values())if("live".equals(row.optString("kind")))names.add(row.optString("group"));
+            ArrayList<String> options=new ArrayList<>(names);options.add(0,null);
+            for(String name:options)popup.getMenu().add(name==null?(de?"Alle":"All"):name).setOnMenuItemClickListener(m->{
+                stations.clear();
+                for(int i=0;i<items.length();i++){
+                    JSONObject row=items.optJSONObject(i);
+                    if("live".equals(row.optString("kind"))&&(name==null||name.equals(row.optString("group"))))stations.add(row);
+                }
+                stationIndex=stations.indexOf(byId.get(current));filter.run();return true;
+            });
+            popup.show();
+        });
+        favourites.setOnClickListener(v->{
+            if(stars==null||stars.length()==0)return;
+            stations.clear();
+            for(int i=0;i<stars.length();i++)if(byId.containsKey(stars.optString(i)))stations.add(byId.get(stars.optString(i)));
+            stationIndex=stations.indexOf(byId.get(current));filter.run();
+        });
+        stationPanel.setOnItemClickListener((parent,cell,i,key)->{tune(stations.indexOf(displayed.get(i)));stationPanel.invalidateViews();});
+        video.addView(libraryPanel);
         announceStation();
     }
     private void recover(PlaybackException error,boolean de){
@@ -793,7 +896,27 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true);
         view.setPlayer(player);
         gestures(view);
-        installControls(de);
+        surface=view;full=stations.isEmpty();
+        installControls(de,stars);
+        clockButton=new Button(this);clockButton.setTextColor(accent);
+        video.addView(clockButton,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT));
+        updateTimer();
+        clockButton.setOnClickListener(v->{
+            PopupMenu popup=new PopupMenu(this,v);
+            for(int mins:new int[]{0,30,60,90,120})popup.getMenu().add(mins==0?(de?"Aus":"Off"):mins+" min").setOnMenuItemClickListener(m->{
+                setClock(mins==0?0:System.currentTimeMillis()+mins*60000L);updateTimer();return true;
+            });
+            popup.show();
+        });
+        if(libraryPanel!=null){
+            Button expand=new Button(this);
+            expand.setText("⛶");
+            FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(dp(48),dp(44),Gravity.TOP|Gravity.RIGHT);
+            params.topMargin=dp(52);video.addView(expand,params);
+            expand.setOnClickListener(v->{full=!full;layoutPlayer();expand.setText(full?"×":"⛶");});
+        }
+        video.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)layoutPlayer();});
+        video.post(this::layoutPlayer);
         view.setShowSubtitleButton(true);
         view.setShowNextButton(false);view.setShowPreviousButton(false);
         Button menu=new Button(this);menu.setText("⚙");
@@ -842,6 +965,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     handler.postDelayed(()->{if(token==mediaGeneration&&player!=null&&player.isPlaying())attempts=0;},15000);
                 }
                 if(state==Player.STATE_ENDED){
+                    if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
                     if(stations.isEmpty())stopVideo(true);
                     else recover(null,de);
                 }
@@ -855,6 +979,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     int ticks;
     final Runnable tick=new Runnable(){public void run(){
         if(player==null)return;
+        updateTimer();
         if(player.getPlaybackState()==Player.STATE_READY)
             js("window.sample("+player.getCurrentPosition()/1000.0+","+player.getPlayWhenReady()+")");
         if(player.isPlaying()&&++ticks%5==0)report(false);
@@ -866,16 +991,16 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     void stopVideo(boolean end){
         handler.removeCallbacks(tick);measure(false);
-        mediaGeneration++;stations.clear();stationPanel=null;stationNotice=null;
+        mediaGeneration++;stations.clear();displayed.clear();stationPanel=null;stationNotice=null;libraryPanel=null;surface=null;clockButton=null;
         castRequested=false;
         if(booster!=null){booster.release();booster=null;}
-        if(player!=null){stopService(new Intent(this,AudioService.class));report(end);player.release();player=null;root.removeView(video);js("window.playbackClosed()");}
+        if(player!=null){stopService(new Intent(this,AudioService.class));report(end);measure(false);player.release();player=null;root.removeView(video);js("window.playbackClosed()");}
     }
     void pip(){
         if(player!=null&&getPackageManager().hasSystemFeature("android.software.picture_in_picture"))
             enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
-    @Override public void onBackPressed(){if(stationPanel!=null&&stationPanel.getVisibility()==View.VISIBLE){toggleStations();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
+    @Override public void onBackPressed(){if(full&&libraryPanel!=null){full=false;layoutPlayer();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
     @Override protected void onDestroy(){handler.removeCallbacks(sleep);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();artwork.shutdownNow();web.destroy();super.onDestroy();}
 }
