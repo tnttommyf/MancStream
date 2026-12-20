@@ -11,12 +11,11 @@ const banners=[
   "09 Summer.jpg",
   "10 Autumn.jpg",
   "11 Winter.jpg",
-  "12 Love Edition.jpg"
-]
-const pendingBanners=[
+  "12 Love Edition.jpg",
   '13 Diamond Love.jpg','14 Boxing Edition.jpg','15 Galaxy Edition.jpg',
   '16 Dark Horror.jpg','17 Hollywood Premiere.jpg','18 Metallic Luxury.jpg'
 ]
+const pendingSlots=new Set([13,15,16,17,18])
 const matches=[0,5,6,2,10,8,11,3,6,10,4,5,5,8,7,9,2,1]
 function pendingCard(file){
   return '<button class="pending" disabled><strong>'+file.slice(0,2)+'</strong><span>'+file.slice(3,-4)+'</span><small>'+t('Artwork pending','Grafik folgt')+'</small></button>'
@@ -37,21 +36,21 @@ function icon(key){
   return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+iconPaths[key]+'"/></svg>'
 }
 function bannerImage(i,cls=''){
-  const file=banners[i]||banners[0]
+  const file=pendingSlots.has(i+1)?banners[0]:banners[i]||banners[0]
   return '<img class="banner '+cls+'" alt="'+file.slice(3,-4)+'" src="Banners/'+encodeURIComponent(file)+'">'
 }
 function designPanel(){
-  const selected=banners[state.banner]?state.banner:0
+  const selected=banners[state.banner]&&!pendingSlots.has(state.banner+1)?state.banner:0
   return bannerImage(selected,'featured')+'<h2>'+t('Metallic colours','Metallic-Farben')+'</h2>'+
     '<div class="grid swatches">'+colours.map((c,i)=>button('<span style="--swatch:'+c+'">'+((state.theme||0)===i?'✓':i+1)+'</span>',()=>set('theme',i),(state.theme||0)===i?'on':'')).join('')+'</div>'+
     button(t('Match colours to design','Farben an Design anpassen')+' · '+(state.match===false?t('Off','Aus'):t('On','An')),()=>{
       state.match=state.match===false
       if(state.match)state.theme=matches[selected]
       save();draw()
-    },'wide')+'<h2>Banner</h2><div class="grid banners">'+banners.map((name,i)=>button(bannerImage(i)+'<span>'+(selected===i?'✓ ':'')+name.slice(3,-4)+'</span>',()=>{
+    },'wide')+'<h2>Banner</h2><div class="grid banners">'+banners.map((name,i)=>pendingSlots.has(i+1)?pendingCard(name):button(bannerImage(i)+'<span>'+(selected===i?'✓ ':'')+name.slice(3,-4)+'</span>',()=>{
       if(state.match!==false)state.theme=matches[i]
       set('banner',i)
-    },selected===i?'on':'')).join('')+pendingBanners.map(pendingCard).join('')+'</div>'
+    },selected===i?'on':'')).join('')+'</div>'
 }
 function topBar(){
   const count=state.notes.filter(n=>!n.read).length

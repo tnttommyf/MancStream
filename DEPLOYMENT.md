@@ -21,7 +21,7 @@ Supply a hostname, TLS certificate and reverse proxy with WebSocket upgrades. Ke
 
 | Area | Remaining work or input |
 | --- | --- |
-| Artwork | 12 original JPEGs are included. Slots 13–18 await original artwork. Supply dedicated app icon assets for release. See ARTWORK.md. |
+| Artwork | 13 original JPEGs are included. Slots 13 and 15–18 await original artwork. Supply dedicated app icon assets for release. See ARTWORK.md. |
 | Signing | Supply an Apple team, provisioning profiles, certificates and App Store Connect access for distribution. Supply a persistent Android upload key and Play Console access. Keep secrets in protected CI storage. |
 | Remote notifications | Supply APNs and FCM configuration, entitlements and a notification backend. Device reminders and local alerts for new episodes, seasons and provider-labelled film collections are implemented. Dedicated remote season, sequel and episode alerts are outstanding. Holiday dates are manual. Android reminders use inexact alarms and are not restored after reboot. |
 | Refresh | Launch and active foreground checks support 3, 6, 12, 24, 48 and 62 hours. Reliable background jobs while the app is suspended are outstanding. Imported playlists are copies. Reimport to change their contents. |
