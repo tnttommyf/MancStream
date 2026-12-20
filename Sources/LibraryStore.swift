@@ -59,6 +59,32 @@ enum Vault {
         if favorites.contains(channel.id) { favorites.remove(channel.id) } else { favorites.insert(channel.id) }
         UserDefaults.standard.set(Array(favorites), forKey:"favorites")
     }
+    static let presetIDs = ["9BAE8631-3B8E-4B44-9722-2685A8430911","1A4B5AF1-7C22-47D0-9FF1-68C04A9B2A88"]
+    func savePreset(_ cmd:[String:Any]) {
+        guard let key = cmd["id"] as? String, Self.presetIDs.contains(key),
+              let id = UUID(uuidString:key),let name = cmd["name"] as? String,!name.isEmpty,
+              let address = cmd["value"] as? String,let url = Playlist.webURL(address),
+              url.user == nil,url.password == nil,url.query == nil,url.fragment == nil else { return }
+        let plain = url.scheme == "http"
+        guard !plain || cmd["allowHTTP"] as? Bool == true else { return }
+        var user = cmd["user"] as? String ?? ""
+        var pass = cmd["pass"] as? String ?? ""
+        if user.isEmpty && pass.isEmpty,let old = sources.first(where: { $0.id == id && $0.address == address }) {
+            user = old.username
+            pass = old.password
+        }
+        guard !user.isEmpty,!pass.isEmpty else { return }
+        let entry = Source(id:id,name:name,kind:.provider,address:address,username:user,password:pass,allowHTTP:plain)
+        var next = sources.filter { $0.id != id }
+        next.append(entry)
+        do {
+            try Vault.save(next)
+            sources = next
+            cache.removeValue(forKey:id)
+            channels = []
+            open(entry,forceRefresh:true)
+        } catch { self.error = StreamError.storage.errorDescription }
+    }
     func add(_ source: Source) {
         var entry = source
         let baseName = entry.name

@@ -44,6 +44,7 @@ struct Shell: View {
                     try? await center.add(UNNotificationRequest(identifier:value,content:message,trigger:trigger))
                 }
             case "classic": classic = true
+            case "preset": store.savePreset(command)
             case "add":
                 guard let kind = Source.Kind(rawValue:command["kind"] as? String ?? ""),
                       kind != .file, Playlist.webURL(value)?.scheme == "https" else { return }
@@ -148,7 +149,7 @@ struct Browser: UIViewRepresentable {
         }
         func loadAccount(_ source: Source) async {
             guard let url = try? Playlist.providerURL(server:source.address,username:source.username,password:source.password),
-                  url.scheme == "https",var components = URLComponents(url:url,resolvingAgainstBaseURL:false) else { return }
+                  source.allowHTTP || url.scheme == "https",var components = URLComponents(url:url,resolvingAgainstBaseURL:false) else { return }
             components.path = String(components.path.dropLast(7))+"player_api.php"
             components.percentEncodedQuery = components.percentEncodedQuery?.components(separatedBy:"&type=").first
             guard let endpoint = components.url else { return }
@@ -172,7 +173,7 @@ struct Browser: UIViewRepresentable {
                  "kind":item.category == .series ? "series" : item.category == .movies ? "movies" : "live",
                  "fav":store.favorites.contains(item.id),"meta":item.meta]
             }
-            let data:[String:Any] = ["sources":store.sources.map { ["id":$0.id.uuidString,"name":$0.name] },
+            let data:[String:Any] = ["sources":store.sources.map { ["id":$0.id.uuidString,"name":$0.name,"address":LibraryStore.presetIDs.contains($0.id.uuidString) ? $0.address : ""] },
                 "selected":store.selected?.id.uuidString ?? "", "loading":store.loading,"error":store.error != nil,"items":entries]
             parent.web.callAsyncJavaScript("window.library(data)",arguments:["data":data],in:nil,in:.page,completionHandler:nil)
         }

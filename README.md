@@ -1,6 +1,6 @@
 # MancStream V2
 
-MancStream is a personal iPhone and Android IPTV player. Use only playlists and streams you are authorised to access. The project includes no channels, subscriptions, provider credentials or advertising. This branch is a development build.
+MancStream is a personal iPhone and Android IPTV player. Use only playlists and streams you are authorised to access. Home includes two user-specified Xtream endpoints, Kong and Guides. No channels, subscriptions, credentials or advertising are bundled. This branch is a development build.
 
 ## Install a test build
 
@@ -13,7 +13,7 @@ Both workflows check the executable or DEX, manifest, archive integrity and embe
 
 ## First use
 
-1. Open Settings → Playlists. Add a named HTTPS M3U/M3U8 link, Xtream server and credentials, a direct stream, or import a playlist file. The last selected source opens on launch. HTTPS is required in the shared interface. The retained classic iOS interface can explicitly allow legacy HTTP.
+1. Open Settings → Playlists. Add a named HTTPS M3U/M3U8 link, Xtream server and credentials, a direct stream, or import a playlist file. The last selected source opens on launch. For Kong and Guides, tap the Home shortcut to enter credentials once. Edit them in Settings → Playlists. The default HTTP endpoints transmit credentials in clear text even though the app stores them encrypted. Prefer HTTPS where the provider supports it. A changed endpoint requires fresh credentials. Android allows cleartext requests only to the two exact preset hosts. Other hosts, including third-party stream hosts, require HTTPS. Other network sources in the shared interface use HTTPS. The retained classic iOS interface can explicitly allow legacy HTTP.
 2. Select a film, episode or channel. Personal records are per playlist. The device uses URL hashes for exact matches. On refresh it attempts to restore changed URLs when kind, provider group, TV identifier and name form an unambiguous match. Review matches if a provider reuses programme names.
 3. For live schedules, import an uncompressed UTF-8 XMLTV file in Settings → Live TV. Match XMLTV channel IDs with M3U tvg-id. The guide lives in memory until restart. Multi-screen starts separate streams. Set a limit consistent with the provider's contract.
 4. Choose English (UK) or German under Language. Some system controls use the device language. The original iOS interface remains accessible in About → Classic iOS.

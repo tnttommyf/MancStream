@@ -60,7 +60,7 @@ window.library=data=>{
     }
     save()
   }
-  if(page!=='settings'||param!==0||!document.activeElement?.matches('input'))draw()
+  if(page!=='preset'&&(page!=='settings'||param!==0||!document.activeElement?.matches('input')))draw()
 }
 window.progress=(id,p,d,end)=>{
   const x=itemMap.get(id)
@@ -125,7 +125,7 @@ function picker(){
 function home(){
   const m=recent(items.filter(x=>x.kind==='movies')),s=recent(items.filter(x=>x.kind==='series')),l=items.filter(x=>x.kind==='live')
   const h=historyOf(items),last=h.find(x=>x.kind!=='live')
-  return bannerImage(state.banner,'featured')+picker()+
+  return bannerImage(state.banner,'featured')+presetBar()+picker()+
     button(icon('search')+t('Search Movies, Series, Live TV…','Filme, Serien, Live TV suchen…'),()=>go('search'),'wide find')+
     '<section class="channels">'+['live','movies','series'].map(k=>button(icon(k)+kinds()[k],()=>go('kind',k),'metal '+k)).join('')+'</section>'+
     shelf(t('Continue Watching','Weiterschauen'),h.filter(x=>rec(x).position&&!watched(x)))+
@@ -173,7 +173,7 @@ function detail(){
 }
 const value=id=>document.getElementById(id)?.value||''
 function playlists(){
-  return picker()+lib.sources.map(s=>'<div class="line"><strong>'+esc(s.name)+'</strong>'+button(t('Delete','Löschen'),()=>go('delete',s),'link')+'</div>').join('')+
+  return presetBar(true)+picker()+lib.sources.map(s=>'<div class="line"><strong>'+esc(s.name)+'</strong>'+button(t('Delete','Löschen'),()=>go('delete',s),'link')+'</div>').join('')+
     '<h2>'+t('Refresh on launch and every','Beim Start und alle')+'</h2><select id="interval">'+[3,6,12,24,48,62].map(n=>'<option '+((state.hours||24)==n?'selected':'')+' value="'+n+'">'+n+' h</option>').join('')+'</select>'+
     (lib.selected?'<h2>'+t('Stream limit','Stream-Limit')+' · '+(book.active??'–')+' '+t('active','aktiv')+'</h2><input id="max" type="number" min="1" value="'+esc(book.max)+'"><h2>'+t('Expiry','Ablaufdatum')+'</h2><input id="expiry" type="date" value="'+esc(book.expiry)+'">'+(book.expiry?remaining(book.expiry)+t(' days',' Tage'):'')+button(t('Check connection','Verbindung prüfen'),()=>send('update',lib.selected),'wide'):'')+
     '<h2>'+t('Add playlist','Playlist hinzufügen')+'</h2><select id="kind"><option value="link">M3U / M3U8</option><option value="provider">Xtream Codes</option><option value="direct">Direct</option></select>'+
@@ -207,6 +207,7 @@ function content(){
   switch(page){
     case 'guide':return guideList()
     case 'Home':return home()
+    case 'preset':return presetEditor(param)
     case 'settings':return '<h1>'+settings()[param]+'</h1>'+settingsPanel()
     case 'menu':return '<h1>'+tabs()[3]+'</h1>'+settings().map((s,i)=>button(s+' ›',()=>go('settings',i),'wide')).join('')
     case 'kind':return catalogue()

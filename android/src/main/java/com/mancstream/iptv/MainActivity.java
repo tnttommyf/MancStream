@@ -97,7 +97,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             JSONArray list=new JSONArray();
             for(Iterator<String> it=sources.keys();it.hasNext();){
                 String id=it.next();
-                list.put(new JSONObject().put("id",id).put("name",sources.getJSONObject(id).getString("name")));
+                JSONObject entry=sources.getJSONObject(id);
+                JSONObject summary=new JSONObject().put("id",id).put("name",entry.getString("name"));
+                if(isPreset(id))summary.put("address",entry.getString("value"));
+                list.put(summary);
             }
             JSONObject state=new JSONObject().put("sources",list).put("items",items).put("selected",selected)
                 .put("loading",loading).put("error",error);
@@ -123,6 +126,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 break;
             case "guide":startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),2);break;
             case "file":startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),1);break;
+            case "preset":savePreset(o);break;
             case "add":
                 if(!value.startsWith("https://"))throw new IOException();
                 add(UUID.randomUUID().toString(),o);break;
@@ -148,6 +152,31 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 break;
             case "play":if(streams.containsKey(value))play(value,o.optLong("position"),o.optBoolean("de"),o);break;
         }
+    }
+    boolean presetHost(URL url){
+        return url.getHost().equalsIgnoreCase("kongskulltv909.org")||
+            url.getHost().equalsIgnoreCase("guides85792.wd.business-cloud-8.ru");
+    }
+    boolean isPreset(String id){
+        return id.equals("9BAE8631-3B8E-4B44-9722-2685A8430911")||id.equals("1A4B5AF1-7C22-47D0-9FF1-68C04A9B2A88");
+    }
+    void savePreset(JSONObject o)throws Exception{
+        String id=o.getString("id"),address=o.getString("value");
+        URL url=new URL(address);
+        boolean plain=url.getProtocol().equals("http");
+        if(!isPreset(id)||url.getHost().isEmpty()||url.getUserInfo()!=null||url.getQuery()!=null||url.getRef()!=null||
+            !(url.getProtocol().equals("https")||(plain&&presetHost(url)&&o.optBoolean("allowHTTP"))))throw new IOException();
+        JSONObject old=sources.optJSONObject(id);
+        if(o.optString("user").isEmpty()&&o.optString("pass").isEmpty()&&old!=null&&address.equals(old.getString("value"))){
+            o.put("user",old.getString("user")).put("pass",old.getString("pass"));
+        }
+        if(o.optString("name").isEmpty()||o.optString("user").isEmpty()||o.optString("pass").isEmpty())throw new IOException();
+        o.put("kind","provider").put("allowHTTP",plain);
+        JSONObject next=new JSONObject(sources.toString()).put(id,o);
+        seal(file("vault"),next.toString().getBytes("UTF-8"));
+        sources=next;
+        items=new JSONArray();streams.clear();
+        open(id);
     }
     void saveVault()throws Exception{seal(file("vault"),sources.toString().getBytes("UTF-8"));}
     void add(String id,JSONObject o)throws Exception{sources.put(id,o);saveVault();open(id);}
@@ -249,7 +278,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             else if(!line.isEmpty()&&!line.startsWith("#")){
                 URL u;
                 try{u=new URL(base,line);}catch(Exception e){continue;}
-                if(!u.getProtocol().equals("https"))continue;
+                if(!u.getProtocol().equals("https")&&!(isPreset(id)&&o.optBoolean("allowHTTP")&&presetHost(u)&&u.getProtocol().equals("http")))continue;
                 String key=Base64.encodeToString(sha.digest(u.toString().getBytes("UTF-8")),Base64.NO_WRAP);
                 String group=meta.optString("group-title","Other");
                 String tag=(group+" "+u.getPath()).toLowerCase(Locale.ROOT);

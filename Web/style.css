@@ -80,3 +80,11 @@ nav button.on,.grid button.on{background:radial-gradient(ellipse at 50% 105%,var
 .banners .pending{align-self:stretch;border-style:dashed;border-color:#67728b;color:#c7cfdf;background:#0a1322;box-shadow:none;cursor:default;transform:none;padding:10px 4px}
 .pending strong{display:block;color:#a6b0c1;font-size:20px;font-style:italic;letter-spacing:1px}
 .pending small{font-size:11px}
+.presets{margin:8px 0}
+.presets button{flex:1;padding:9px;font-size:16px}
+.presets small{display:block;font-size:11px;font-weight:400;margin-top:3px}
+.presets .on{box-shadow:inset 0 -3px 8px #f86e9c66;border-color:var(--accent)}
+main[data-page=preset] label{line-height:1.55}
+#plainWarning:not([hidden]){display:flex;align-items:center;gap:12px;color:#ffcfaa;padding:10px 0}
+#allowPlain{width:24px;min-width:24px;accent-color:var(--accent)}
+#problem{color:#ffbcab}
