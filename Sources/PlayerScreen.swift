@@ -84,6 +84,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
 @MainActor final class PlaybackSession: ObservableObject {
     let player: AVPlayer
     private var url: URL
+    var decoderFailure:Int?
     @Published var decoder:KSMEPlayer?
     var hasDecodedFrame:Bool {decoder?.videoOutput?.pixelBuffer != nil}
     var position:Double { decoder?.currentPlaybackTime ?? player.currentTime().seconds }
@@ -109,7 +110,9 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         options.formatContextOptions["rw_timeout"]=10000000
         options.formatContextOptions["reconnect"]=0
         let engine=KSMEPlayer(url:url,options:options)
+        decoderFailure=nil
         decoder=engine
+        engine.delegate=self
         engine.pipController?.canStartPictureInPictureAutomaticallyFromInline=true
         engine.prepareToPlay()
         engine.play()
@@ -182,6 +185,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         stopMedia()
     }
     private func stopMedia() {
+        decoder?.delegate=nil
         decoder?.pipController?.stopPictureInPicture()
         decoder?.shutdown()
         decoder=nil
@@ -218,6 +222,8 @@ struct PlayerScreen: View {
         }
     }
     @State private var decoderStart=Date()
+    @State private var loadingSince=Date()
+    @State private var fallbackAttempted=false
     @State private var triedAlternate=false
     private var visible:[Channel] {
         let rank=Dictionary(uniqueKeysWithValues:favourites.enumerated().map{($1,$0)})
@@ -289,6 +295,7 @@ struct PlayerScreen: View {
     }
     private func switchTo(_ next:Channel) {
         guard next.id != channel.id else { return }
+        loadingSince=Date()
         session.track(next.id)
         channel=next
         failed=false; ready=false; retries=0; primed=false; interrupted=false
@@ -430,7 +437,7 @@ struct PlayerScreen: View {
                 }.padding()
             } else if failed {
                 Text(issue.isEmpty ? tr("Check your connection, provider access and video format.","Dieser Stream kann nicht abgespielt werden. Prüfe Verbindung, Anbieter-Zugang und Videoformat.") : issue).multilineTextAlignment(.center).foregroundStyle(.secondary).padding()
-                Button(tr("Retry","Erneut versuchen")) { failed=false; ready=false; retries=0; interrupted=false; session.retry(from:lastPosition) }.buttonStyle(.borderedProminent)
+                Button(tr("Retry","Erneut versuchen")) { failed=false; ready=false; retries=0; interrupted=false; triedAlternate=false; fallbackAttempted=false;loadingSince=Date(); session.retry(from:lastPosition) }.buttonStyle(.borderedProminent)
             } else if !ready || buffering {
                 ProgressView(tr("Loading stream …","Stream wird geladen …")).padding()
             }
@@ -525,19 +532,39 @@ struct PlayerScreen: View {
                         session.close(); report(channel.id,0,0,true);dismiss();return
                     }
                     if session.running || engine.playbackState == .paused {decoderStart=Date()}
-                    if Date().timeIntervalSince(decoderStart)>16 {
+                    if session.running && session.position.isFinite {lastPosition=session.position}
+                    if session.decoderFailure != nil || Date().timeIntervalSince(decoderStart)>16 {
+                        if !triedAlternate {
+                            triedAlternate=true
+                            var corrected=channel.alternate
+                            if corrected==nil {corrected=await resolve(channel)}
+                            guard !Task.isCancelled,session.decoder === engine,!session.expired else {continue}
+                            if let corrected,corrected != channel.url {
+                                session.tune(corrected)
+                                if lastPosition>0 {session.seekTo(lastPosition)}
+                                loadingSince=Date();fallbackAttempted=false
+                                continue
+                            }
+                        }
                         issue=tr("Decoder stalled. Check stream access or format.","Decoder angehalten. Streamzugriff oder Format prüfen.")+" "+issue
+                        if let code=session.decoderFailure {
+                            issue=tr("Stream could not be decoded","Stream konnte nicht dekodiert werden")+" ("+String(code)+") · "+issue
+                        }
                         failed=true;engine.shutdown()
                     }
                 }
                 if let item=session.player.currentItem,!failed {
                     let player=session.player
-                    if item.status == .failed || interrupted {
+                    if player.timeControlStatus != .waitingToPlayAtSpecifiedRate && item.status == .readyToPlay {loadingSince=Date()}
+                    let stalled=Date().timeIntervalSince(loadingSince)>15
+                    if item.status == .failed || interrupted || stalled {
                         let failure=item.error as NSError?
                         let nested=(failure?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
                         let http=item.errorLog()?.events.last?.errorStatusCode ?? 0
                         let unsupported=[-11828,-11829,-11833,-11838].contains(failure?.code ?? 0) || nested == -12938 || failure?.code == -12938
-                        if channel.category != .live && unsupported && ![401,403,404].contains(http) {
+                        let legacy=["mkv","webm","flv","wmv","avi","mpg","mpeg","ts"].contains(channel.url.pathExtension.lowercased())
+                        if channel.category != .live && !fallbackAttempted && (unsupported || legacy || stalled || http == 416) && ![401,403,404].contains(http) {
+                            fallbackAttempted=true
                             issue="AVPlayer "+String(nested ?? failure?.code ?? http)
                             decoderStart=Date();ready=false;buffering=true;interrupted=false
                             session.decode(from:lastPosition)
@@ -549,7 +576,7 @@ struct PlayerScreen: View {
                             if alternative==nil { alternative=await resolve(channel) }
                             guard !Task.isCancelled,player.currentItem === item,!session.expired else {continue}
                             if let url=alternative,url != channel.url {
-                                interrupted=false; session.tune(url)
+                                interrupted=false; loadingSince=Date(); session.tune(url)
                                 if lastPosition>0 { await player.seek(to:CMTime(seconds:lastPosition,preferredTimescale:600)) }
                                 continue
                             }
@@ -557,7 +584,7 @@ struct PlayerScreen: View {
                         let error=item.error as NSError?
                         let code=(error?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code ?? error?.code
                         let status=item.errorLog()?.events.last?.errorStatusCode ?? 0
-                        if code == NSURLErrorTimedOut { issue=tr("Stream timed out.","Zeitüberschreitung beim Stream.") }
+                        if stalled || code == NSURLErrorTimedOut { issue=tr("Stream timed out.","Zeitüberschreitung beim Stream.") }
                         else if code == NSURLErrorNotConnectedToInternet { issue=tr("No internet connection.","Keine Internetverbindung.") }
                         else if code == NSURLErrorCannotConnectToHost { issue=tr("Cannot reach the provider.","Anbieter nicht erreichbar.") }
                         else if code == -1022 {issue=tr("iOS blocked an insecure connection.","iOS blockiert eine unsichere Verbindung.")}
@@ -571,11 +598,12 @@ struct PlayerScreen: View {
                         else { issue=tr("Playback interrupted","Wiedergabe unterbrochen")+" · AVPlayer "+String(code ?? status) }
                         if retries<2 && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
                             retries+=1
+                            loadingSince=Date()
                             ready=false;buffering=true
                             do { try await Task.sleep(nanoseconds:2_000_000_000) } catch { break }
                             if !session.expired && player.currentItem === item {
                                 interrupted=false;primed=false
-                                session.retry(from:lastPosition)
+                                loadingSince=Date(); session.retry(from:lastPosition)
                             }
                         } else { failed=true }
                     } else {

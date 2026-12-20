@@ -2,6 +2,15 @@ import XCTest
 @testable import MancStream
 
 final class DecoderTests:XCTestCase {
+    func testPoster() async throws {
+        let url=URL(string:"http://127.0.0.1:8080/poster.png")!
+        let item=Channel(name:"Test",group:"Movie",url:url,logo:url)
+        let source=Source(name:"Fixture",kind:.link,address:"http://127.0.0.1:8080",allowHTTP:true)
+        let data=await Posters.load(item,source:source,title:"Test",year:"")
+        XCTAssertFalse(data.isEmpty)
+        let cached=await Posters.load(item,source:source,title:"Test",year:"")
+        XCTAssertEqual(data,cached)
+    }
     @MainActor func testFrames() async throws {
         for file in ["h264.mkv","h264.mp4","hls.m3u8","vp9.webm","vp8.webm","legacy.flv","wmv.wmv","mpeg2.mpg","mpeg4.avi","hevc.mp4","av1.mp4","tone.flac","tone.dts","tone.opus"] {
             let url=URL(string:"http://127.0.0.1:8080/"+file)!

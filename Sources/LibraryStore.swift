@@ -149,14 +149,15 @@ enum Vault {
             do {
                 let location=CatalogCache.snapshot(source)
                 if !forceRefresh {
-                    let saved=await Task.detached {
-                        try? JSONDecoder().decode(CatalogCache.Snapshot.self,from:Data(contentsOf:location))
+                    let saved=await Task.detached { () -> CatalogCache.Snapshot? in
+                        guard let snapshot=try? JSONDecoder().decode(CatalogCache.Snapshot.self,from:Data(contentsOf:location,options:.mappedIfSafe)) else {return nil}
+                        var rows=snapshot.items
+                        CatalogCache.restore(source,into:&rows)
+                        return CatalogCache.Snapshot(items:rows,account:snapshot.account)
                     }.value
                     guard generation == request else { return }
                     if let saved {
-                        var rows=saved.items
-                        CatalogCache.restore(source,into:&rows)
-                        channels=rows; account=saved.account
+                        channels=saved.items; account=saved.account
                     } else { providerError="manual"; error="Bitte Playlist manuell aktualisieren." }
                     loading=false
                     return

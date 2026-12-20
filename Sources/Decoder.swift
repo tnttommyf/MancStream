@@ -41,3 +41,17 @@ struct DecoderControls:View {
         }
     }
 }
+
+extension PlaybackSession:MediaPlayerDelegate {
+    func readyToPlay(player:some MediaPlayerProtocol) {}
+    func changeBuffering(player:some MediaPlayerProtocol,progress:Int) {}
+    func playBack(player:some MediaPlayerProtocol,loopCount:Int) {}
+    func changeLoadState(player:some MediaPlayerProtocol) {
+        guard let engine=player as? KSMEPlayer,decoder === engine else {return}
+        flush(running)
+    }
+    func finish(player:some MediaPlayerProtocol,error:Error?) {
+        guard let engine=player as? KSMEPlayer,decoder === engine,let error else {return}
+        decoderFailure=(error as NSError).code
+    }
+}

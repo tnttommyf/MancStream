@@ -132,6 +132,8 @@ final class Xtream {
         if(!seen.add(key))return;
         String group=text(row,"category_id"),name=text(row,"name");
         String cover=logo(text(row,show?"cover":"stream_icon"));
+        if(cover.isEmpty())cover=logo(text(row,"cover"));
+        if(cover.isEmpty())cover=logo(text(row,"movie_image"));
         group=groups.getOrDefault(group,group.isEmpty()?"Other":"#"+group);
         JSONObject meta=new JSONObject();
         if(show)meta.put("seriesID",id);
@@ -140,9 +142,9 @@ final class Xtream {
             if(ext.isEmpty())ext=text(row,"extension").replaceFirst("^[.]+","");
             if(ext.isEmpty()&&row.has("info")&&row.get("info").isJsonObject())
                 ext=text(row.getAsJsonObject("info"),"container_extension").replaceFirst("^[.]+","");
-            if(!ext.matches("[A-Za-z0-9]{1,10}"))ext="mp4";
+            if(!ext.matches("[A-Za-z0-9]{1,10}"))ext="";
             if(type.equals("live"))ext=liveExt;
-            urls.put(key,base+"/"+type+path+id+"."+ext);
+            urls.put(key,base+"/"+type+path+id+(ext.isEmpty()?"":"."+ext));
         }
         if(parent!=null){
             String s=text(row,"season"),number=text(row,"episode_num");

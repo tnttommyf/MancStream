@@ -140,3 +140,4 @@ article .wide{text-align:left}
 #toast{position:fixed;pointer-events:none;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(92vw,400px);z-index:9;box-shadow:0 8px 40px #0008}
 .chart{display:flex;align-items:end;justify-content:space-around;text-align:center;margin:20px auto}
 .chart i{width:60%;margin:5px auto;background:linear-gradient(var(--edge),var(--glow));border-radius:6px}
+.detail[data-cover]:not([src]){width:min(50vw,220px);aspect-ratio:2/3}
