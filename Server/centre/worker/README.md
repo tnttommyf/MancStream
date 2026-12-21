@@ -1,6 +1,6 @@
 # MancStream auf Cloudflare Workers
 
-Die bestehende Test-App 2.3.0 öffnet die Bibliothek im Standardbrowser. Dieser Worker stellt nur die Buchbereiche bereit. Den Branch mancstream-library unter Workers Builds auswählen, Projektname mancstream-library, Root /, kein Build-Befehl, Deploy mit npx wrangler deploy. Nur den Produktionsbranch aktivieren. Der private R2-Bucket mancstreamlibrary wird unter LIBRARY angebunden. Kein öffentlicher Bucket, keine S3-Schlüssel.
+Die bestehende Test-App 2.3.0 öffnet die Bibliothek im Standardbrowser. Dieser Worker stellt nur die Buchbereiche bereit. Den Branch mancstream-library unter Workers Builds auswählen, Projektname mancstream, Root /, kein Build-Befehl, Deploy mit npx wrangler deploy. Nur den Produktionsbranch aktivieren. Der private R2-Bucket mancstreamlibrary wird unter LIBRARY angebunden. Kein öffentlicher Bucket, keine S3-Schlüssel.
 
 Unter Settings → Variables and Secrets ein verschlüsseltes Secret OWNER_SECRET mit einem einzigartigen zufälligen Passwort aus dem Passwortmanager setzen (mindestens 24 Zeichen, empfohlen 40). Ohne Secret verweigert die API jeden Zugriff. Keine Geheimnisse in den Quellcode, Build-Parameter oder Screenshots aufnehmen. Bei fehlgeschlagenen Anmeldungen am besten zusätzlich Rate Limiting im Cloudflare-Konto einrichten.
 
