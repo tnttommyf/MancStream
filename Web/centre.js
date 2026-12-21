@@ -1,9 +1,8 @@
 'use strict'
-const mediaNames={radio:'Radio',youtube:'YouTube',spotify:'Spotify',audio:'Audiobooks',books:'E-Books'}
+const mediaNames={radio:'Radio',youtube:'YouTube',audio:'Audiobooks',books:'E-Books'}
 Object.assign(iconPaths,{
  radio:'M3 9L20 3M3 9h18v12H3zM6 13h6m-6 4h3m8-3a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
  youtube:'M6 5h12q4 0 4 4v6q0 4-4 4H6q-4 0-4-4V9q0-4 4-4M10 9l5 3-5 3z',
- spotify:'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M6 9q6-2 12 1M7 12q5-1.5 10 1M8 15q4-1 8 1',
  audio:'M3 16v-5a9 9 0 0 1 18 0v5M3 13h4v7H5q-2 0-2-2zM21 13h-4v7h2q2 0 2-2z',
  books:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'
 })

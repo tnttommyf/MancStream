@@ -68,10 +68,10 @@ window.mancModules=(()=>{
  }
  function pageFor(k){
    if(k==='radio')return radio()
-   const publicService=['youtube','spotify'].includes(k)
+   const publicService=k==='youtube'
    if(publicService){
-     const yt=k==='youtube',name=yt?'YouTube':'Spotify'
-     const login=yt?'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F':'https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F'
+     const name='YouTube'
+     const login='https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F'
      const base='https://mancstream.tnttommy-f.workers.dev'
      const url=new URL('/'+k,base)
      url.searchParams.set('lang',state.de?'de':'en')
@@ -86,7 +86,7 @@ window.mancModules=(()=>{
        }catch{}
      },0)
      return button(t('Sign in to ','Bei ')+name+t('',' anmelden'),()=>send('mediaLink',login),'wide metal')+
-       button(t('Open ','')+name+t('',' öffnen'),()=>send('mediaLink',yt?'https://www.youtube.com/':'https://open.spotify.com/'),'wide metal')+
+       button(t('Open ','')+name+t('',' öffnen'),()=>send('mediaLink','https://www.youtube.com/'),'wide metal')+
        '<p>'+t('Sign in directly with the provider. This does not link your account to MancStream.','Die Anmeldung erfolgt beim Anbieter. Dein Konto wird dadurch noch nicht mit MancStream verknüpft.')+'</p><div id="connect-'+k+'"></div>'
    }
    return '<h2>'+t('Private MancStream server','Privater MancStream-Server')+'</h2><p>'+t('Enter the private server address once. No reader account needed.','Einmal die private Serveradresse eintragen. Für Bücher ist kein Leserkonto nötig.')+'</p>'+
