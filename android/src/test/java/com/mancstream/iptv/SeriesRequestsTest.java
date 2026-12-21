@@ -54,7 +54,7 @@ public class SeriesRequestsTest {
         base();Xtream x=client(99);
         Map<String,String> urls=new HashMap<>();
         JSONArray rows=x.catalogue(urls,stage->{});
-        assertEquals("get_series:dns",x.warning);assertEquals(5,lookups.get());
+        assertEquals("get_series:dns",x.warning);assertEquals(9,lookups.get());
         x.retainIncomplete(rows,urls,new JSONArray("[{\"id\":\"old\",\"kind\":\"series\"}]"),Collections.emptyMap());
         assertEquals(3,rows.length());assertEquals("old",rows.getJSONObject(2).getString("id"));
     }
@@ -62,5 +62,26 @@ public class SeriesRequestsTest {
         base();server.enqueue(new MockResponse().setResponseCode(403));
         Xtream x=client(0);x.catalogue(new HashMap<>(),stage->{});
         assertEquals("get_series:http403",x.warning);assertEquals(7,server.getRequestCount());
+    }
+    @Test public void repairWithoutReimportingMoviesOrLive()throws Exception{
+        reply("{\"user_info\":{\"auth\":1}}");
+        reply("[{\"category_id\":1,\"category_name\":\"Drama\"}]");
+        reply("[{\"series_id\":42,\"name\":\"From\",\"category_id\":1}]");
+        JSONArray old=new JSONArray("[{\"kind\":\"live\",\"id\":\"a\",\"meta\":{}},{\"kind\":\"movies\",\"id\":\"b\",\"meta\":{}}]");
+        Map<String,String> paths=new HashMap<>();
+        paths.put("a","live");paths.put("b","movie");
+        RefreshRows snapshot=new RefreshRows(old,paths);
+        Map<String,String> next=new HashMap<>();
+        Xtream x=client(4);
+        JSONArray result=x.catalogue(next,stage->{},snapshot,true);
+        assertEquals("",x.warning);assertEquals(3,result.length());
+        assertSame(old.getJSONObject(0),result.getJSONObject(0));
+        assertEquals(paths,next);assertEquals("From",result.getJSONObject(2).getString("name"));
+        assertEquals(3,server.getRequestCount());server.takeRequest();server.takeRequest();
+        assertEquals("1",server.takeRequest().getRequestUrl().queryParameter("category_id"));
+        next.put("a","bad");
+        JSONArray partial=snapshot.preserve(result,next);
+        assertEquals(3,partial.length());assertEquals(paths,next);
+        assertSame(old.getJSONObject(1),snapshot.reuse(new JSONObject(old.getJSONObject(1).toString())));
     }
 }

@@ -56,6 +56,17 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     volatile int generation;
     volatile int delivery;
     int repairToken=-1;
+    volatile int refreshToken=-1;
+    private String deferredSeries;
+    private void finishRefresh(int token){
+        if(refreshToken!=token||token!=generation||destroyed)return;
+        refreshToken=-1;
+        String pending=deferredSeries;deferredSeries=null;
+        if(pending!=null)handler.post(()->{
+            if(token!=generation||destroyed)return;
+            try{expand(pending);}catch(Exception e){reason=Xtream.reason(e);publish(false,true);}
+        });
+    }
     final ExecutorService batches=Executors.newSingleThreadExecutor();
     void repairAfterDelivery(int token){
         if(!destroyed&&generation==token&&repairToken==token){
@@ -223,7 +234,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             web.evaluateJavascript("window.startBatch(JSON.parse("+JSONObject.quote(state.toString())+"))",v->{
                 if(!loading&&!error)deliver(ticket,0,payload);
             });
-        }catch(Exception ignored){js("window.batchFailure()");}
+        }catch(Exception ignored){finishRefresh(generation);js("window.batchFailure()");}
     }
     void deliver(int ticket,int offset,JSONArray payload){
         if(destroyed||ticket!=delivery)return;
@@ -231,7 +242,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             final int token=generation;
             web.evaluateJavascript("window.endBatch();true",v->{
                 if(ticket==delivery&&!"true".equals(v))js("window.batchFailure()");
-                if(ticket==delivery&&repairToken==token)repairAfterDelivery(token);
+                if(ticket==delivery){
+                    finishRefresh(token);
+                    if(repairToken==token)repairAfterDelivery(token);
+                }
             });
             return;
         }
@@ -239,7 +253,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         batches.execute(()->{
         if(ticket!=delivery)return;
         JSONArray batch=new JSONArray();
-        int end=Math.min(offset+384,payload.length());
+        int end=Math.min(offset+(refreshToken==generation?128:384),payload.length());
         for(int i=offset;i<end;i++){
             JSONObject row=payload.optJSONObject(i);
             String logo=row.optString("logo");
@@ -255,7 +269,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             if(!destroyed&&ticket==delivery)web.evaluateJavascript(script,v->{
                 if(ticket!=delivery)return;
                 if("true".equals(v))deliver(ticket,end,payload);
-                else js("window.batchFailure()");
+                else {finishRefresh(generation);js("window.batchFailure()");}
             });
         });
         });
@@ -348,6 +362,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         }catch(Exception ignored){}
     }
     void expand(String key)throws Exception{
+        if(refreshToken==generation){deferredSeries=key;return;}
         JSONObject source=sources.optJSONObject(selected);
         if(source==null||!"provider".equals(source.optString("kind")))return;
         for(int i=0;i<items.length();i++){
@@ -419,7 +434,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 sources.remove(value);saveVault();file(value).delete();file("catalog-"+value).delete();
                 open(value.equals(selected)?"":selected);break;
             case "open":open(value);break;
-            case "update":open(value,true);break;
+            case "update":if(refreshToken!=generation||!selected.equals(value))open(value,true);break;
             case "accent":if(value.matches("[0-9a-fA-F]{6}"))accent=android.graphics.Color.parseColor("#"+value);break;
             case "cancelSleep":setClock(0);break;
             case "artwork":artwork(o);break;
@@ -507,6 +522,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         clearPreview();
         int token=++generation;
         repairToken=-1;
+        refreshToken=refresh?token:-1;deferredSeries=null;
         String id=sources.has(requested)?requested:sources.length()>0?sources.keys().next():"";
         if(!selected.equals(id)){items=new JSONArray();streams.clear();byId.clear();posterAddresses.clear();}
         selected=id;
@@ -514,9 +530,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         prefs.edit().putString("selected",id).apply();
         JSONObject source=sources.optJSONObject(id);
         boolean provider=source!=null&&"provider".equals(source.optString("kind"));
+        final boolean retrySeries=refresh&&provider&&selected.equals(requested)&&
+            (warning.startsWith("get_series")||reason.startsWith("get_series:"));
+        final JSONArray oldRows=items;
+        final Map<String,String> oldUrls=refresh&&provider&&!replaceCorrupt&&items.length()>0?new HashMap<>(streams):null;
         stage=refresh?(provider?"auth":"import"):"restore";reason="";warning="";accountData=new JSONObject();
         publish(source!=null,false);
-        if(source==null)return;
+        if(source==null){refreshToken=-1;return;}
         io.execute(()->{
             try{
                 if(token!=generation)return;
@@ -550,20 +570,23 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     return;
                 }
                 Xtream client=provider?new Xtream(source):null;
-                JSONArray list=provider?client.catalogue(urls,action->{
+                RefreshRows old=oldUrls==null?null:new RefreshRows(oldRows,oldUrls);
+                boolean onlySeries=retrySeries&&old!=null&&old.live&&old.movies;
+                // Empty provider categories can emit the same progress event thousands of times.
+                String[] lastStage={""};
+                JSONArray received=provider?client.catalogue(urls,action->{
                     if(token!=generation)throw new CancellationException();
+                    if(lastStage[0].equals(action))return;
+                    lastStage[0]=action;
                     runOnUiThread(()->{if(token==generation&&!stage.equals(action)){stage=action;publish(true,false);}});
-                }):load(source,id,urls);
-                if(list.length()==0)throw new Xtream.Failure("empty");
+                },old,onlySeries):load(source,id,urls);
+                if(received.length()==0)throw new Xtream.Failure("empty");
                 if(token!=generation)return;
-                if(provider&&!client.warning.isEmpty()&&saved.exists()&&!replaceCorrupt){
-                    try(InputStream input=new android.util.AtomicFile(saved).openRead()){
-                        CatalogFile cached=CatalogFile.read(input,key(),source,client.missingKinds());
-                        if(cached==null)throw new Xtream.Failure(client.warning);
-                        client.retainIncomplete(list,urls,cached.rows,cached.urls);
-                    }
-                }
-                if(replaceCorrupt&&provider&&!client.warning.isEmpty())throw new Xtream.Failure(client.warning);
+                boolean partial=provider&&!client.warning.isEmpty();
+                if(partial&&saved.exists()&&old==null)throw new Xtream.Failure(client.warning);
+                final JSONArray list=partial&&old!=null?old.preserve(received,urls):received;
+                if(partial&&old!=null&&list.length()==old.index.size())
+                    throw new Xtream.Failure(client.warning);
                 android.util.AtomicFile target=new android.util.AtomicFile(saved);
                 FileOutputStream output=target.startWrite();
                 try{
@@ -583,6 +606,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             }catch(Exception e){runOnUiThread(()->{
                 if(token!=generation)return;
                 if(!refresh){open(id,true,true);return;}
+                finishRefresh(token);
                 reason=Xtream.reason(e);publish(false,true);
             });}
         });

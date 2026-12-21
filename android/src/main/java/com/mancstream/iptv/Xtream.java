@@ -161,6 +161,7 @@ final class Xtream {
         }catch(MalformedURLException ignored){}
         return "";
     }
+    private RefreshRows previous;
     private void add(JsonObject row,String kind,Map<String,String> groups,JSONObject parent,String season,
                      JSONArray list,Map<String,String> urls,Set<String> seen)throws Exception{
         boolean show=kind.equals("series")&&parent==null;
@@ -209,8 +210,9 @@ final class Xtream {
             String value=text(row,field);
             if(!value.isEmpty())meta.put(field.equals("epg_channel_id")?"tvg-id":field.equals("releaseDate")?"release":field,value.substring(0,Math.min(value.length(),1500)));
         }
-        list.put(new JSONObject().put("id",key).put("name",name.isEmpty()?"#"+id:name).put("group",group)
-            .put("logo",cover).put("kind",kind).put("meta",meta));
+        JSONObject entry=new JSONObject().put("id",key).put("name",name.isEmpty()?"#"+id:name).put("group",group)
+            .put("logo",cover).put("kind",kind).put("meta",meta);
+        list.put(previous==null?entry:previous.reuse(entry));
     }
     private final Set<String> incomplete=new HashSet<>();
     private void failed(String kind,String action,String why){
@@ -231,11 +233,17 @@ final class Xtream {
         }
     }
     JSONArray catalogue(Map<String,String> urls,Progress progress)throws Exception{
+        return catalogue(urls,progress,null,false);
+    }
+    JSONArray catalogue(Map<String,String> urls,Progress progress,RefreshRows old,boolean repairSeries)throws Exception{
+        previous=old;
         authenticate();
         JSONArray list=new JSONArray();
+        if(repairSeries)old.copyOtherSections(list,urls);
         Set<String> seen=new HashSet<>();
         for(String[] section:new String[][]{{"live","get_live_categories","get_live_streams"},{"movies","get_vod_categories","get_vod_streams"},{"series","get_series_categories","get_series"}}){
             String kind=section[0],action=section[2];
+            if(repairSeries&&!kind.equals("series"))continue;
             int before=list.length();
             Map<String,String> groups=new LinkedHashMap<>();
             progress.stage(section[1]);
@@ -256,7 +264,8 @@ final class Xtream {
             try{rows(action,accept);}
             catch(Exception e){
                 String why=reason(e);
-                if(groups.isEmpty()||!Arrays.asList("format","http404","http504","http500","http502","http503","timeout","network").contains(why)){
+                boolean seriesDns=kind.equals("series")&&why.equals("dns");
+                if(groups.isEmpty()||!seriesDns&&!Arrays.asList("format","http404","http504","http500","http502","http503","timeout","network").contains(why)){
                     failed(kind,action,why);continue;
                 }
                 partial=true;
