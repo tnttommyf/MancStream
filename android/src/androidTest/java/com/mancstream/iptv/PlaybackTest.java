@@ -69,11 +69,22 @@ public class PlaybackTest {
             final ExoPlayer[] original=new ExoPlayer[1];
             app.onActivity(a->{activity[0]=a;original[0]=a.player;a.pip();});
             Thread.sleep(5000);
+            CountDownLatch playing=new CountDownLatch(1);
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+                ExoPlayer p=original[0];
+                if(p.isPlaying())playing.countDown();
+                p.addListener(new Player.Listener(){
+                    @Override public void onIsPlayingChanged(boolean running){if(running)playing.countDown();}
+                });
+            });
+            playing.await(40,TimeUnit.SECONDS);
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
                 MainActivity a=activity[0];
                 assertTrue(a.isInPictureInPictureMode());
                 assertSame(original[0],a.player);
-                assertTrue(a.player.isPlaying());
+                assertTrue("PiP state="+a.player.getPlaybackState()+" requested="+a.player.getPlayWhenReady()+
+                    " error="+a.player.getPlayerError(),a.player.isPlaying());
+                assertEquals(until,a.deadline);
                 a.setClock(System.currentTimeMillis()-1);
                 assertNull(a.player);
             });
