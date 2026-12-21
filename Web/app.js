@@ -156,14 +156,14 @@ function home(){
     homeIndex={rows:items,m:recent(m),s:recent(s),l}
   }
   const {m,s,l}=homeIndex
-  const h=historyOf(items),last=h.find(x=>x.kind!=='live')
+  const h=historyOf(items)
   return bannerImage(state.banner,'featured')+picker()+
     searchBox()+'<div id="browse">'+
-    '<section class="channels">'+['live','movies','series'].map(k=>button(icon(k)+kinds()[k],()=>go('kind',k),'metal '+k)).join('')+'</section>'+
+    mediaMenu()+
     shelf(t('Continue Watching','Weiterschauen'),h.filter(canResume),false,true)+
     shelf(t('New Movies','Neue Filme'),m)+shelf(t('New Series','Neue Serien'),unique(s,x=>x.show))+
     shelf(t('New Episodes','Neue Folgen'),episodeGroups(s))+
-    (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),suggested([...m,...s]))+(last?shelf(t('Because You Watched','Weil du das gesehen hast')+' · '+last.title,suggested(items,last)):''))+
+    (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),homePicks(m,s)))+
     favourites()+'</div>'
 }
 function search(xs){
@@ -195,7 +195,7 @@ function detail(){
   }
   const inSeason=eps.filter(e=>e.season===chosenSeason)
   const first=m.seriesID?(historyOf(inSeason).find(canResume)||inSeason[0]):x
-  let html=image(x,'detail')+'<h1>'+esc(x.title)+'</h1><b>'+esc([x.group,x.year,x.quality,m.release!==x.year?m.release:''].filter(Boolean).join(' · '))+'</b><p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>'+
+  let html=image(x,'detail')+'<h1>'+esc(x.title)+'</h1><b>'+esc([x.group,x.year,x.quality,m.release!==x.year?m.release:''].filter(Boolean).join(' · '))+'</b>'+(x.kind==='live'?'<p>'+esc([m.plot,m.cast,m.director].filter(Boolean).join(' · '))+'</p>':germanInfo(x))+
     (first?button('▶ '+(rec(first).position?t('Resume','Fortsetzen'):t('Play','Abspielen')),()=>play(first),'wide metal'):
       lib.loading||lib.error?'':'<progress></progress>')+
     button((fav(x)?'★ ':'☆ ')+(x.kind==='live'?t('Favourite','Favorit'):tabs()[1]),()=>{patch(x,{fav:!fav(x)});save();draw()})
@@ -250,6 +250,7 @@ function settingsPanel(){
 }
 function content(){
   switch(page){
+    case 'media':return mediaPage(param)
     case 'seen':return watchedPanel(true)
     case 'guide':return guideList()
     case 'Home':return home()

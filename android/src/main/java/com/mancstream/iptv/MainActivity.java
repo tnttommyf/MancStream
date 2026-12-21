@@ -405,6 +405,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     void command(JSONObject o)throws Exception{
         String value=o.optString("value");
         switch(o.getString("op")){
+            case "radio":case "radioTimer":RadioService.command(this,o.getString("op"),value,o.optString("name"));break;
+            case "mediaLink":if(value.startsWith("https://"))startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(value)));break;
             case "ready":
                 try(InputStream input=getAssets().open("android-library.js")){js(new String(limited(input),"UTF-8"));}
                 js("window.boot("+JSONObject.quote(prefs.getString("state","{}"))+")");

@@ -152,3 +152,12 @@ main[data-page=Home]>.artFrame{width:calc(100% + 26px);margin:0 -13px 10px}
 .artFrame .banner,main[data-page=Home] .artFrame .featured{width:100%;height:100%;object-fit:contain;margin:0;background:transparent}
 .artFrame:after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 1px var(--edge),inset 0 2px 6px #fff3,inset 0 -3px 7px #0004;border-radius:inherit}
 .banners button{text-align:center}
+.channels.mediaMenu{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x proximity;padding:5px 0}
+.channels.mediaMenu .metal{box-sizing:border-box;flex:0 0 max(128px,calc((100% - 14px)/3));height:56px;white-space:nowrap;scroll-snap-align:start}
+.mediaMenu svg{flex:none}
+.plot{line-height:1.55;white-space:pre-line}
+#stations{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:8px}
+#stations article{display:flex;align-items:center;gap:8px}
+#stations .station{display:flex;align-items:center;gap:10px;flex:1;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.station img{width:42px;height:42px;object-fit:contain;flex:none}
+#radioControls{position:sticky;top:0;z-index:3;background:var(--surface);border-radius:16px;padding:8px}

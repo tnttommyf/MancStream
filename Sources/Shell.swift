@@ -41,6 +41,9 @@ struct Shell: View {
         Browser(web:web, store:store) { command in
             let value = command["value"] as? String ?? ""
             switch command["op"] as? String {
+            case "radio": CentreRadio.shared.tune(value,web:web)
+            case "radioTimer": CentreRadio.shared.timer(Int(value) ?? 0)
+            case "mediaLink": if let url=URL(string:value), url.scheme=="https" { UIApplication.shared.open(url) }
             case "accent": UserDefaults.standard.set(value,forKey:"accent")
             case "cancelSleep": SleepClock.shared.set(nil)
             case "file": guide = false; importing = true
