@@ -149,9 +149,64 @@ function searchNow(q){
   document.querySelector('#browse').hidden=!!q
   if(!out.dataset.actions)out.dataset.actions=String(actions.length)
   actions.length=Number(out.dataset.actions)
-  const check=matcher(q)
-  const rows=q?items.filter(x=>(page==='Home'||x.kind===param)&&check(x)):[]
-  out.innerHTML=q?Object.entries(kinds()).map(([k,label])=>shelf(label,rows.filter(x=>x.kind===k))).join('')||t('No entries','Keine Einträge'):''
+  const rows=q?rankedSearch(items,q,page==='Home'?'':param):[]
+  out.innerHTML=q?Object.entries(kinds()).sort(([a],[b])=>Number(rows[0]?.kind===b)-Number(rows[0]?.kind===a)).map(([k,label])=>shelf(label,rows.filter(x=>x.kind===k))).join('')||(lib.error||lib.warning||lib.loading?importStatus():t('No entries','Keine Einträge')):''
   observeCovers()
   return true
+}
+
+const seriesKey=x=>x.meta.parentID||(x.meta.seriesID?x.id:JSON.stringify([x.group,searchKey(x.show)]))
+function episodeGroups(xs){
+  const groups=new Map()
+  for(const x of xs){
+    if(x.meta.seriesID||watched(x))continue
+    const key=seriesKey(x)
+    if(book.episodeBatches?.[key]&&rec(x).added!==book.episodeBatches[key])continue
+    const row=groups.get(key)||{parent:itemMap.get(key)||x,episodes:[],date:0}
+    const date=Number(rec(x).added)||Number(x.meta.added||0)*1000
+    row.date=Math.max(row.date,date)
+    row.episodes.push(x);groups.set(key,row)
+  }
+  return Array.from(groups.values()).sort((a,b)=>b.date-a.date).map(({parent,episodes})=>{
+    episodes.sort((a,b)=>Number(b.meta.added||0)-Number(a.meta.added||0))
+    const seasons=new Set(episodes.map(e=>e.season))
+    const n=episodes.length
+    const badge=(seasons.size===1?'S'+episodes[0].season+' · ':'')+n+' '+(n===1?t('new episode','neue Folge'):t('new episodes','neue Folgen'))
+    return {...parent,title:parent.meta.seriesID?parent.title:parent.show,badge,focusSeason:episodes[0].season}
+  })
+}
+let seenKind='',seenOrder='date'
+function watchedPanel(all=false){
+  const shows=new Map(),rows=[]
+  for(const x of items){
+    if(x.kind==='live'||seenKind&&seenKind!==x.kind)continue
+    if(x.kind==='movies'){
+      if(watched(x))rows.push({x,entries:[x],time:rec(x).time||0,title:x.title})
+      continue
+    }
+    const key=seriesKey(x)
+    const group=shows.get(key)||{x:itemMap.get(key)||x,entries:[],time:0}
+    group.entries.push(x)
+    group.time=Math.max(group.time,rec(x).time||0)
+    shows.set(key,group)
+  }
+  for(const group of shows.values()){
+    if(!group.entries.some(watched))continue
+    const eps=group.entries.filter(x=>!x.meta.seriesID)
+    const seasons=new Map()
+    for(const ep of eps)seasons.set(ep.season,(seasons.get(ep.season)??true)&&watched(ep))
+    group.progress=[...seasons.values()].filter(Boolean).length+'/'+seasons.size+t(' seasons',' Staffeln')+' · '+eps.filter(watched).length+'/'+eps.length+t(' episodes',' Folgen')
+    group.title=group.x.meta.seriesID?group.x.title:group.x.show
+    rows.push(group)
+  }
+  rows.sort((a,b)=>(seenOrder==='date'?b.time-a.time:0)||a.title.localeCompare(b.title,state.de?'de':'en-GB'))
+  const choose=(k,label)=>button(label,()=>{seenKind=k;limit=60;draw()},seenKind===k?'on':'')
+  return '<div class="line"><h2>'+t('Watched titles','Gesehene Titel')+'</h2>'+
+    (all?'':button(t('View All','Alle anzeigen'),()=>go('seen'),'link'))+'</div>'+
+    '<div class="row">'+choose('',t('All','Alle'))+choose('movies',kinds().movies)+choose('series',kinds().series)+
+    button(seenOrder==='date'?t('Date ↓','Datum ↓'):'A–Z',()=>{seenOrder=seenOrder==='date'?'alpha':'date';draw()})+'</div>'+
+    rows.slice(0,all?limit:5).map(({x,title,time,entries,progress})=>'<section class="seen">'+
+      button(image(x)+esc(title)+(x.year?' · '+esc(x.year):'')+'<small>'+(time?new Date(time).toLocaleDateString(state.de?'de-DE':'en-GB'):'')+' '+(progress||'')+'</small>',()=>go('detail',x.id),'seenTitle')+
+      button(t('Mark unwatched','Als ungesehen markieren'),()=>{for(const entry of entries)patch(entry,{done:false});save();draw()},'link')+'</section>').join('')+
+    (all&&rows.length>limit?button(t('More','Mehr'),()=>{limit+=60;draw()},'wide'):'')
 }

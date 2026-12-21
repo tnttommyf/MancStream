@@ -131,7 +131,7 @@ final class Xtream {
         }
     }
     private String logo(String raw){
-        if(raw.isEmpty()||raw.contains(path)||raw.toLowerCase(Locale.ROOT).contains("password="))return "";
+        if(raw.trim().matches("(?i)null|false|0|n/a|undefined|none|-|")||raw.contains(path)||raw.toLowerCase(Locale.ROOT).contains("password="))return "";
         try{
             URL url=new URL(new URL(base+"/"),raw);
             if(url.getUserInfo()==null&&(url.getProtocol().equals("https")||(allowHTTP&&url.getProtocol().equals("http"))))return url.toString();
@@ -153,6 +153,8 @@ final class Xtream {
         String cover=logo(text(row,show?"cover":"stream_icon"));
         if(cover.isEmpty())cover=logo(text(row,"cover"));
         if(cover.isEmpty())cover=logo(text(row,"movie_image"));
+        if(cover.isEmpty())cover=logo(text(row,"cover_big"));
+        if(cover.isEmpty())cover=logo(text(row,"poster"));
         group=groups.getOrDefault(group,group.isEmpty()?"Other":"#"+group);
         JSONObject meta=new JSONObject();
         if(show)meta.put("seriesID",id);
@@ -173,7 +175,7 @@ final class Xtream {
             if(row.has("info")&&row.get("info").isJsonObject())cover=logo(text(row.getAsJsonObject("info"),"movie_image"));
             if(cover.isEmpty())cover=parent.optString("logo");
         }
-        for(String field:new String[]{"year","cast","director","plot","releaseDate","epg_channel_id"}){
+        for(String field:new String[]{"added","last_modified","year","cast","director","plot","releaseDate","epg_channel_id"}){
             String value=text(row,field);
             if(!value.isEmpty())meta.put(field.equals("epg_channel_id")?"tvg-id":field.equals("releaseDate")?"release":field,value.substring(0,Math.min(value.length(),1500)));
         }

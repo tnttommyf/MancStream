@@ -65,3 +65,14 @@ test('metadata fallback rejects ambiguous covers and mismatched years',()=>{
   assert.equal(matchingArt([a,{...a,artworkUrl100:'https://is1.mzstatic.com/other.jpg'}],'River','',false),'')
   assert.match(matchingArt([a],'River','2001',false),/400x600bb/)
 })
+test('full catalogue ranking and section boundaries',()=>{
+ const {rankedSearch}=require('../Web/library')
+ const rows=indexItems([...Array.from({length:20000},(_,i)=>({id:String(i),kind:'movies',name:'From Mars '+i,group:'Drama'})),
+ {id:'tv',name:'FROM HD',kind:'live',group:'News'},
+ {id:'show',name:'Stranger Things',kind:'series',group:'Drama',meta:{cast:'From'}},
+ {id:'exact',name:'From',kind:'series',group:'Drama'}])
+ assert.equal(rankedSearch(rows,'fróm!')[0].id,'exact')
+ assert.equal(rankedSearch(rows,'FROM','series')[0].id,'exact')
+ assert.ok(rankedSearch(rows,'form','series').some(x=>x.id==='exact'))
+ assert.equal(rankedSearch(rows,'from','movies').length,20000)
+})

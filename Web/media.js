@@ -1,6 +1,6 @@
 'use strict'
 let chosenSeason=null,requestedSeries='',pressTimer,origin,preventTapUntil=0
-const coverQueue=new Map(),unavailable=new Set()
+const fallbackQueue=new Map(),retried=new Set(),coverQueue=new Map(),unavailable=new Set()
 let activeCover,coverTimeout
 function image(x,cls=''){
   const parent=itemMap.get(x.meta.parentID)||x
@@ -22,6 +22,12 @@ const observer=new IntersectionObserver(entries=>{
 document.addEventListener('error',event=>{
   const img=event.target
   if(!img.dataset?.cover)return
+  if(img.src.startsWith('data:')){
+    const id=img.dataset.cover
+    const key=lib.selected+'|'+id+'|'+(itemMap.get(id)?.logo||'')
+    posterMemory.delete(key);missed.set(key,Date.now()+60000)
+    img.removeAttribute('src');return
+  }
   unavailable.add(img.src)
   img.removeAttribute('src')
   observer.observe(img)
@@ -37,7 +43,20 @@ window.posterResult=(key,bytes)=>{
     posterMemory.set(key,src)
     if(posterMemory.size>80)posterMemory.delete(posterMemory.keys().next().value)
     if(task.source===lib.selected)for(const img of document.querySelectorAll('img[data-cover]'))if(img.dataset.cover===task.id)img.src=src
-  }else missed.set(key,Date.now()+60000)
+  }else if(task.source===lib.selected){
+    missed.set(key,Date.now()+60000)
+    if(!retried.has(key)){
+      retried.add(key)
+      setTimeout(()=>{
+        if(task.source!==lib.selected||posterMemory.has(key))return
+        missed.delete(key)
+        for(const img of document.querySelectorAll('img[data-cover]:not([src])'))if(img.dataset.cover===task.id)observer.observe(img)
+      },8000)
+    }else if(itemMap.get(task.id)?.kind==='movies'){
+      const img=Array.from(document.querySelectorAll('img[data-cover]')).find(el=>el.dataset.cover===task.id)
+      if(img)queueCover(img,true)
+    }
+  }
   pumpPosters()
 }
 function pumpPosters(){
@@ -51,13 +70,17 @@ function pumpPosters(){
     send('poster',id,{key,title:task.title,year:String(task.year||'')})
   }
 }
-function queueCover(img){
+function queueCover(img,fallback=false){
   const x=itemMap.get(img.dataset.cover)
   if(!x||x.kind==='live'||!img.isConnected)return
-  if(ios){
+  if(ios&&!fallback){
     const key=lib.selected+'|'+x.id+'|'+(x.logo||'')
     if(posterMemory.has(key)){img.src=posterMemory.get(key);return}
-    if(posterTasks.has(key)||missed.get(key)>Date.now())return
+    if(posterTasks.has(key))return
+    if(missed.get(key)>Date.now()){
+      if(book.covers?.[x.id]&&!unavailable.has(book.covers[x.id]))img.src=book.covers[x.id]
+      return
+    }
     coverQueue.set(key,{key,id:x.id,title:x.title,year:x.year,source:lib.selected,img})
     pumpPosters();return
   }
@@ -67,18 +90,18 @@ function queueCover(img){
   if(unavailable.has(key)||activeCover?.key===key)return
   const title=x.kind==='series'?x.title.replace(/\s*[-:]?\s*S\d+E\d+.*$/i,'').trim():x.title
   if(title.length<2||title.length>160||/https?:|@|[?=&/]/i.test(title))return
-  coverQueue.set(key,{key,id:x.id,title,year:x.year,series:x.kind==='series',source:lib.selected,img})
+  fallbackQueue.set(key,{key,id:x.id,title,fallback,year:x.year,series:x.kind==='series',source:lib.selected,img})
   pumpCovers()
 }
 function pumpCovers(){
   if(activeCover)return
-  while(coverQueue.size){
-    const req=coverQueue.values().next().value
-    coverQueue.delete(req.key)
+  while(fallbackQueue.size){
+    const req=fallbackQueue.values().next().value
+    fallbackQueue.delete(req.key)
     if(!req.img.isConnected||req.source!==lib.selected)continue
     activeCover=req
     coverTimeout=setTimeout(()=>window.coverResult(req.key,[]),10000)
-    send('artwork',req.key,{title:req.title,series:req.series,de:!!state.de})
+    send('artwork',req.key,{title:req.title,series:req.series,de:!!state.de,fallback:req.fallback})
     break
   }
 }

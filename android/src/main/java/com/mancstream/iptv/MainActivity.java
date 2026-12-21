@@ -202,7 +202,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(title.length()>160)return;
         JSONObject source=sources.optJSONObject(selected);
         String id=key.substring(key.indexOf('|')+1);
-        if(source!=null&&"provider".equals(source.optString("kind"))&&id.matches("xc-movie-[0-9]+")){
+        if(!request.optBoolean("fallback")&&source!=null&&"provider".equals(source.optString("kind"))&&id.matches("xc-movie-[0-9]+")){
             artwork.execute(()->{
                 String poster="";
                 try{poster=new Xtream(source).vod(id)[1];}catch(Exception ignored){}
@@ -661,6 +661,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     private final ArrayList<JSONObject> stations=new ArrayList<>();
     private int stationIndex, attempts, mediaGeneration;
+    private long stableSince;
+    private boolean playbackGerman;
+    private static final long[] RETRY_MS={1000,2000,4000,8000,12000};
     private ListView stationPanel;
     private int accent=0xff2edfd4;
     private LinearLayout libraryPanel;
@@ -751,7 +754,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(id.equals(current)||!streams.containsKey(id))return;
         report(false);
         mediaGeneration++;
-        attempts=0;alternateTried=false;bufferingAt=0;
+        stableSince=0;attempts=0;alternateTried=false;bufferingAt=0;
         player.stop();
         player.clearMediaItems();
         current=id;
@@ -937,15 +940,18 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             });
             return;
         }
-        if(!permanent&&++attempts<=2){
+        android.util.Log.w("MancStream","playback code="+(error==null?0:error.errorCode)+" http="+status+" attempt="+attempts);
+        if(!permanent&&attempts<RETRY_MS.length){
+            long delay=RETRY_MS[attempts++];
             int token=mediaGeneration;
             loadingBox.setVisibility(View.VISIBLE);
             loadingText.setText(de?"Verbindung wird wiederhergestellt …":"Reconnecting …");
             handler.postDelayed(()->{
-                if(player==null||token!=mediaGeneration)return;
+                if(player==null||token!=mediaGeneration||player.isPlaying()||player.getPlaybackState()==Player.STATE_READY)return;
+                if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
                 if(player.getPlaybackState()==Player.STATE_ENDED)player.seekToDefaultPosition();
                 player.prepare();player.play();
-            },2000);
+            },delay);
             return;
         }
         String reason=de?"Stream nicht verfügbar":"Stream unavailable";
@@ -965,11 +971,12 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         else loadingBox.setVisibility(View.GONE);
     }
     void play(String id,long seconds,boolean de,JSONObject opts){
+        playbackGerman=de;
         clearPreview();
         stopVideo(false);
         current=id;
         mediaGeneration++;
-        attempts=0;alternateTried=false;bufferingAt=0;
+        stableSince=0;attempts=0;alternateTried=false;bufferingAt=0;
         prepareStations(id);
         JSONArray stars=opts.optJSONArray("favourites");
         if(stars!=null&&!stations.isEmpty()){
@@ -1054,15 +1061,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         });
         final ExoPlayer owner=player;
         player.addListener(new Player.Listener(){
-            @Override public void onIsPlayingChanged(boolean running){if(player==owner)measure(running);}
+            @Override public void onIsPlayingChanged(boolean running){if(player==owner){stableSince=running?SystemClock.elapsedRealtime():0;measure(running);}}
             public void onPlaybackStateChanged(int state){
                 if(player!=owner)return;
                 bufferingAt=state==Player.STATE_BUFFERING?SystemClock.elapsedRealtime():0;
                 loadingBox.setVisibility(state==Player.STATE_BUFFERING?View.VISIBLE:View.GONE);
                 if(state==Player.STATE_READY){
                     loadingText.setText(de?"Stream wird geladen …":"Loading stream …");
-                    int token=mediaGeneration;
-                    handler.postDelayed(()->{if(token==mediaGeneration&&player!=null&&player.isPlaying())attempts=0;},15000);
                 }
                 if(state==Player.STATE_ENDED){
                     if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
@@ -1082,10 +1087,11 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         updateTimer();
         if(bufferingAt>0&&SystemClock.elapsedRealtime()-bufferingAt>30000){
             bufferingAt=0;player.stop();
-            Toast.makeText(MainActivity.this,"Stream timeout · 30 s",Toast.LENGTH_LONG).show();
+            recover(null,playbackGerman);
         }
         if(player.getPlaybackState()==Player.STATE_READY)
             js("window.sample("+player.getCurrentPosition()/1000.0+","+player.getPlayWhenReady()+")");
+        if(stableSince>0&&SystemClock.elapsedRealtime()-stableSince>=60000)attempts=0;
         if(player.isPlaying()&&++ticks%5==0)report(false);
         handler.postDelayed(this,1000);
     }};

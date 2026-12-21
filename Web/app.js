@@ -43,7 +43,11 @@ window.boot=data=>{
   state.notes||=[]
 }
 window.library=data=>{
-  if(lib.selected!==data.selected&&autoNext)cancel()
+  if(lib.selected!==data.selected){
+    if(autoNext)cancel()
+    if(lib.selected){page='Home';param=null;filter='';stack=[]}
+    seenKind=''
+  }
   homeIndex=null
   lib=data
   items=indexItems(lib.items)
@@ -132,7 +136,7 @@ document.addEventListener('click',e=>{
 function tile(x,resume=false){
   const r=rec(x)
   const label=esc(x.title)+(x.year?'<small>'+esc(x.year)+'</small>':'')
-  const markup=button('<div class="cover">'+image(x)+'</div>'+(r.done?'✅ ':'')+(fav(x)?'★ ':'')+label+(r.position&&r.duration?'<progress value="'+r.position+'" max="'+r.duration+'"></progress>':''),()=>go('detail',x.id),'tile')
+  const markup=button('<div class="cover">'+image(x)+(x.badge?'<span class="episodeBadge">'+esc(x.badge)+'</span>':'')+'</div>'+(r.done?'✅ ':'')+(fav(x)?'★ ':'')+label+(r.position&&r.duration?'<progress value="'+r.position+'" max="'+r.duration+'"></progress>':''),()=>{go('detail',x.id);if(x.focusSeason){chosenSeason=x.focusSeason;draw()}},'tile')
   return resume?markup.replace('<button ','<button data-resume="'+esc(x.id)+'" '):markup
 }
 function grid(xs){
@@ -140,7 +144,7 @@ function grid(xs){
 }
 function shelf(title,xs,category=false,resume=false){
   if(!xs.length)return ''
-  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>{go('list',{title,resume,ids:xs.map(x=>x.id)});if(category&&xs[0].kind==='live')preview(xs,1)},'link')+'</div><div class="row">'+xs.slice(0,16).map(x=>tile(x,resume)).join('')+'</div>'
+  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>{go('list',{title,resume,grouped:!!xs[0].badge,ids:xs.map(x=>x.id)});if(category&&xs[0].kind==='live')preview(xs,1)},'link')+'</div><div class="row">'+xs.slice(0,16).map(x=>tile(x,resume)).join('')+'</div>'
 }
 function picker(){
   return '<div class="line">'+(lib.sources.length?'<select id="playlist">'+lib.sources.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===lib.selected?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>'+button('↻',()=>send('update',lib.selected)):button(t('Add playlist','Playlist hinzufügen'),()=>go('settings',0),'wide metal'))+button('＋',()=>go('settings',0))+'</div>'
@@ -153,17 +157,17 @@ function home(){
   }
   const {m,s,l}=homeIndex
   const h=historyOf(items),last=h.find(x=>x.kind!=='live')
-  return bannerImage(state.banner,'featured')+presetBar()+picker()+
+  return bannerImage(state.banner,'featured')+picker()+
     searchBox()+'<div id="browse">'+
     '<section class="channels">'+['live','movies','series'].map(k=>button(icon(k)+kinds()[k],()=>go('kind',k),'metal '+k)).join('')+'</section>'+
     shelf(t('Continue Watching','Weiterschauen'),h.filter(canResume),false,true)+
     shelf(t('New Movies','Neue Filme'),m)+shelf(t('New Series','Neue Serien'),unique(s,x=>x.show))+
-    shelf(t('New Episodes','Neue Folgen'),s.filter(x=>!x.meta.seriesID))+
+    shelf(t('New Episodes','Neue Folgen'),episodeGroups(s))+
     (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),suggested([...m,...s]))+(last?shelf(t('Because You Watched','Weil du das gesehen hast')+' · '+last.title,suggested(items,last)):''))+
     shelf(t('Recently Watched Channels','Zuletzt gesehene Sender'),historyOf(l))+favourites()+shelf(t('History','Verlauf'),h)+'</div>'
 }
 function search(xs){
-  return '<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(xs.filter(x=>match(x,filter)))
+  return '<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(filter?rankedSearch(xs,filter):xs)
 }
 function catalogue(){
   return searchBox()+'<div id="browse">'+catalogueRows()+'</div>'
@@ -204,11 +208,11 @@ function detail(){
     }
     for(const n of seasons.filter(n=>n===chosenSeason)){
       const season=eps.filter(e=>e.season===n),count=season.filter(watched).length
-      html+=shelf(t('Season ','Staffel ')+n+' · '+count+'/'+season.length,season)+
-        '<progress value="'+count+'" max="'+season.length+'"></progress>'+
-        button(count===season.length?t('Mark unwatched','Als ungesehen markieren'):t('Mark all watched','Alle als gesehen markieren'),()=>{
+      html+=button(count===season.length?t('Mark unwatched','Als ungesehen markieren'):t('Mark all watched','Alle als gesehen markieren'),()=>{
           season.forEach(e=>patch(e,{done:count!==season.length,position:0}));save();draw()
-        })
+        },'wide metal seasonAction')+
+        shelf(t('Season ','Staffel ')+n+' · '+count+'/'+season.length,season)+
+        '<progress value="'+count+'" max="'+season.length+'"></progress>'
     }
   }
   return html+shelf(t('Similar titles','Ähnliche Titel'),suggested(items.filter(a=>a.kind===x.kind&&!a.meta.parentID&&a.id!==x.meta.parentID),x))
@@ -238,7 +242,7 @@ function settingsPanel(){
     case 5:return together()
     case 6:return '<p>'+t('Public holidays','Feiertage')+'</p><input id="holidays" placeholder="YYYY-MM-DD, …" value="'+esc(state.holidays)+'">'+toggle(t('New content','Neue Inhalte'),'notify')+button(t('Notification centre','Mitteilungen'),()=>go('notes'),'wide')
     case 7:return toggle(t('Recommendations','Empfehlungen'),'personal')
-    case 8:return statistics()
+    case 8:return statistics()+watchedPanel()
     case 9:return storage()
     case 10:return '<p>MancStream V2 · '+t('Use only sources you are authorised to access.','Nur berechtigte Quellen verwenden.')+'</p>'+(ios?button('Classic iOS',()=>send('classic')):'')
     default:return '<p>'+t('Server configuration required','Serverkonfiguration erforderlich')+'</p>'
@@ -246,6 +250,7 @@ function settingsPanel(){
 }
 function content(){
   switch(page){
+    case 'seen':return watchedPanel(true)
     case 'guide':return guideList()
     case 'Home':return home()
     case 'preset':return presetEditor(param)
@@ -254,7 +259,7 @@ function content(){
     case 'kind':return catalogue()
     case 'search':return search(items)
     case 'list':{
-      const xs=param.ids.map(id=>itemMap.get(id)).filter(x=>x&&(!param.resume||canResume(x)))
+      const xs=param.grouped?episodeGroups(items.filter(x=>x.kind==='series')):param.ids.map(id=>itemMap.get(id)).filter(x=>x&&(!param.resume||canResume(x)))
       if(xs.length&&xs.every(x=>x.kind==='live'))return liveList(xs)
       return '<h1>'+esc(param.title)+'</h1>'+search(xs)
     }

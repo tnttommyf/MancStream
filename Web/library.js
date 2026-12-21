@@ -23,6 +23,8 @@ function indexItems(items){
     x.index=i
     x.meta ||= {}
     Object.assign(x,presentation(x))
+    x.searchTitle=searchKey(x.title)
+    x.compact=x.searchTitle.replaceAll(' ','')
     x.search=fold([x.title,x.year,x.name,x.group,x.meta.cast,x.meta.director].join(' '))
     const m=x.kind==='series'&&x.name.match(/^(.*?)\s*[-–:]?\s*(?:s(\d+)\s*e|([0-9]+)x)(\d+)/i)
     x.show=m?m[1].trim():x.name
@@ -120,3 +122,22 @@ function matchingArt(rows,title,year,series){
   return artwork.size===1?[...artwork][0].replace('100x100bb','400x600bb'):''
 }
 if(typeof module!=='undefined')Object.assign(module.exports,{presentation,matchingArt})
+
+function searchKey(value){
+  return fold(value).replace(/[’'‘]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+}
+function rankedSearch(xs,q,kind){
+  const needle=searchKey(q)
+  if(!needle)return []
+  const loose=matcher(needle),compact=needle.replaceAll(' ','')
+  const buckets=[[],[],[],[],[],[]]
+  for(const x of xs){
+    if(kind&&x.kind!==kind)continue
+    const name=x.searchTitle
+    const rank=name===needle?0:x.compact===compact?1:name.startsWith(needle)?2:
+      name.includes(needle)||x.compact.includes(compact)?3:x.search.includes(needle)?4:loose(x)?5:-1
+    if(rank>=0)buckets[rank].push(x)
+  }
+  return buckets.flat()
+}
+if(typeof module!=='undefined')module.exports.rankedSearch=rankedSearch

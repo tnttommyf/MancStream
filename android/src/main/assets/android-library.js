@@ -21,6 +21,12 @@
      for(const img of document.querySelectorAll('img[data-cover]'))if(img.dataset.cover===id&&!img.hasAttribute('src'))img.src=url
      deferSave()
    }
+   else if(source===lib.selected){
+     clearTimeout(coverTimeout)
+     coverTimeout=setTimeout(()=>window.coverResult(key,[]),10000)
+     send('artwork',key,{title:activeCover.title,series:false,de:!!state.de,fallback:true})
+     return
+   }
    clearTimeout(coverTimeout);activeCover=null;pumpCovers()
  }
 })()

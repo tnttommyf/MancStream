@@ -54,8 +54,18 @@ function importStatus(){
   }
   return ''
 }
+let changedShows=[]
+function refreshNextShow(){
+  if(lib.error||lib.warning||lib.loading||requestedSeries||page==='detail')return
+  const next=changedShows.shift()
+  if(next&&next.source===lib.selected&&itemMap.has(next.id)){
+    requestedSeries=lib.selected+'|'+next.id
+    send('episodes',next.id)
+  }
+}
 window.startBatch=data=>{
   const same=lib.selected===data.selected
+  if(!same||data.error){changedShows=[];requestedSeries=''}
   if(!same){checkStatus='';checkSource=''}
   batch=null
   if(data.loading||data.error){
@@ -84,6 +94,13 @@ window.endBatch=()=>{
   batch=null
   if(data.parent&&lib.selected===data.selected&&itemMap.has(data.parent)){
     const incoming=indexItems(data.items)
+    const stamp=Date.now(),known=items.some(x=>x.meta.parentID===data.parent)
+    for(const x of incoming)if(known&&!itemMap.has(x.id))patch(x,{added:stamp})
+    if(known&&incoming.some(x=>!itemMap.has(x.id))){
+      book.episodeBatches||={}
+      book.episodeBatches[data.parent]=stamp
+      deferSave()
+    }
     items=items.filter(x=>{
       if(x.meta.parentID!==data.parent)return true
       itemMap.delete(x.id)
@@ -99,9 +116,19 @@ window.endBatch=()=>{
     requestedSeries=''
     lib={...data,items}
     draw()
+    refreshNextShow()
     return
   }
+  const refresh=data.stage&&!['restore','get_series_info'].includes(data.stage)&&!data.warning
+  if(refresh){
+    retried.clear();missed.clear();unavailable.clear()
+    const cached=new Set(items.map(x=>x.meta.parentID).filter(Boolean))
+    const revision=m=>m?.modified||m?.last_modified
+    changedShows=data.items.filter(x=>cached.has(x.id)&&revision(x.meta)&&
+      revision(x.meta)!==revision(itemMap.get(x.id)?.meta)).map(x=>({source:data.selected,id:x.id}))
+  }
   window.library(data)
+  if(refresh)refreshNextShow()
   const a=data.account
   if(a&&a.active_cons!=null)window.account(data.selected,a.exp_date,a.max_connections,a.active_cons)
 }

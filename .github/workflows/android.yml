@@ -21,16 +21,16 @@ jobs:
         run: |
           python3 Tests/xtream_server.py &
           trap 'kill $!' EXIT
-          gradle -p android testDebugUnitTest assembleDebug
-      - run: python3 Tests/package.py android/build/outputs/apk/debug/*.apk
+          gradle -p android testDebugUnitTest assembleRelease
+      - run: python3 Tests/package.py android/build/outputs/apk/release/*.apk
       - name: Check launcher identity
         run: |
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
-          "$AAPT" dump badging android/build/outputs/apk/debug/*.apk > /tmp/badging.txt
+          "$AAPT" dump badging android/build/outputs/apk/release/*.apk > /tmp/badging.txt
           grep -F "package: name='com.mancstream.iptv'" /tmp/badging.txt
           grep -F "application-label:'MancStream'" /tmp/badging.txt
           grep -F "application-icon-" /tmp/badging.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: MancStream-debug
-          path: android/build/outputs/apk/debug/*.apk
+          name: MancStream-release-input
+          path: android/build/outputs/apk/release/*.apk

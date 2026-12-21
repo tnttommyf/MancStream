@@ -16,10 +16,36 @@ const banners=[
   '16 Dark Horror.jpg','17 Hollywood Premiere.jpg','18 Metallic Luxury.jpg',
   '19 Clean Blue.jpg', '20 Clean Emerald Gold.jpg', '21 Clean Ruby Copper.jpg', '22 Clean Purple Silver.jpg'
 ]
+const additions2026=[
+  "01_Magic_Book.webp",
+  "02_Hogwarts.webp",
+  "03_Purple_Moon.webp",
+  "04_Enchanted_Forest.webp",
+  "05_Butterfly_Garden.webp",
+  "06_Unicorn_World.webp",
+  "07_Ocean_World.webp",
+  "08_Frozen_World.webp",
+  "09_Nightmare.webp",
+  "10_Midnight_Ocean.webp",
+  "11_Dark_Forest.webp",
+  "12_Haunted_Street.webp",
+  "13_Manchester_Nights.webp",
+  "14_Boxing_Legends.webp",
+  "15_Fireworks.webp",
+  "16_New_Years_Eve.webp",
+  "17_Christmas_Magic.webp",
+  "18_Golden_Sunflower.webp",
+  "19_White_Elegance.webp"
+]
+banners.push(...additions2026)
+function designName(file){
+  return file.slice(3).replace(/\.[^.]+$/,'').replaceAll('_',' ').replace('New Years Eve','New Year’s Eve')
+}
 const pendingSlots=new Set([18])
 const matches=[0,5,6,2,10,8,11,3,6,10,4,5,5,8,7,9,2,1,6,3,8,7]
+matches.push(2,2,7,3,5,5,6,1,10,1,12,10,2,2,2,2,8,2,1)
 function pendingCard(file){
-  return '<button class="pending" disabled><strong>'+file.slice(0,2)+'</strong><span>'+file.slice(3,-4)+'</span><small>'+t('Artwork pending','Grafik folgt')+'</small></button>'
+  return '<button class="pending" disabled><strong>'+file.slice(0,2)+'</strong><span>'+designName(file)+'</span><small>'+t('Artwork pending','Grafik folgt')+'</small></button>'
 }
 const iconPaths={
  home:'M2 12 12 3l10 9M5 10v11h5v-6h4v6h5V10',
@@ -38,7 +64,9 @@ function icon(key){
 }
 function bannerImage(i,cls=''){
   const file=pendingSlots.has(i+1)?banners[0]:banners[i]||banners[0]
-  return '<img class="banner '+cls+'" alt="'+file.slice(3,-4)+'" src="Banners/'+encodeURIComponent(file)+'">'
+  const path='Banners/'+encodeURIComponent(file)
+  const pad=/^(0[1-5]|0[7-9]|1[0-2]) |^0[34]_/.test(file)
+  return '<div class="artFrame '+(pad?'padded':'')+'" '+(pad?'style="--art:url('+path+')"':'')+'><img class="banner '+cls+'" alt="'+designName(file)+'" src="'+path+'" decoding="async" '+(cls?'':'loading="lazy"')+'></div>'
 }
 const profiles={'Midnight Black':'#090b12','Ocean Blue':'#092844','Cinema Red':'#3e1019','Purple Night':'#24123e','Luxury Gold':'#372a12','Frosted Glass':'#375069',Graphite:'#292e35','Snow White':'#f3f6fa'}
 const accents={'Original Turquoise':'#2edfd4','Metallic Blue':'#63a6ff','Hot Pink':'#ff57ba','Ruby Red':'#fa495a','Royal Purple':'#b586ff','Emerald Green':'#37dd99',Gold:'#ffd476',Silver:'#dce3ed','Sunset Orange':'#ff8b38','Ice Blue':'#a0e9ff','Rose Gold':'#ffbcac','Neon Lime':'#c3ff40'}
@@ -50,6 +78,15 @@ const metals=[
  '080407 ff3838 a80012','231426 f7c56e eb6085','1c2028 cddbec e6b875','071526 67baff cfdcee','061d14 4ae5a1 f8cd68',
  '21070b f6515d d89365','190c2d c098ff dfe4f1'
 ]
+metals.push(
+ '281012 f2c574 8c2544','0c1a34 e7bf67 8f2748','241043 b87aff dec9ff',
+ '062619 40dc98 ffc76b','123820 ff8abc f6da66','431e47 ff9fd5 91dfff',
+ '072445 41e7e0 9763ef','163c5b c5f0ff ffffff','090f21 f6a14e c9d1e4',
+ '041a36 d8e8ff 849ebd','080e15 a6bdcf c4ccd6','101c35 f9bb69 e08e42',
+ '081329 f4c45c b58127','101012 f5c86c d3d9e3','101c40 ffd183 f66997',
+ '090c1d f9ce78 c03048','082919 ff656b eec658','102039 ffd548 cdd9ea',
+ 'fbf9f4 b59a64 bdc4cd'
+)
 const upcoming=['Clean Rose Gold','Clean Ice Blue','Clean Black Gold','Clean Neon','Clean Orange Titanium','Clean Diamond Silver','Manchester at Night','Hollywood Cinema','Retro Cinema','Horror Night','New Year’s Eve','Summer Cinema','Easter Edition','Winter Wonderland']
 let sentAccent
 function applyTheme(){
@@ -60,7 +97,7 @@ function applyTheme(){
     glow=accent
   }
   const b=document.body
-  b.classList.toggle('light',base===profiles['Snow White'])
+  b.classList.toggle('light',base===profiles['Snow White']||base==='#fbf9f4')
   b.classList.toggle('listing',!!state.listing)
   b.classList.toggle('square',!!state.square)
   for(const [key,value] of Object.entries({base,accent,glow,poster:['86px','112px','146px'][state.size??1]}))b.style.setProperty('--'+key,value)
@@ -84,7 +121,7 @@ function designPanel(){
   function card(i){
     const file=banners[i]
     if(pendingSlots.has(i+1))return pendingCard(file)
-    const label=(selected===i?'✓ ':'')+file.slice(3,-4)
+    const label=(selected===i?'✓ ':'')+designName(file)
     return button(bannerImage(i)+'<span>'+label+'</span>',()=>{
       if(state.match!==false){state.match=true;state.theme=matches[i]}
       set('banner',i)
@@ -92,7 +129,7 @@ function designPanel(){
   }
   const slots=banners.map((_,i)=>i)
   const clean=slots.filter(i=>banners[i].slice(3).startsWith('Clean '))
-  const regular=slots.filter(i=>!clean.includes(i))
+  const regular=slots.filter(i=>i<22&&!clean.includes(i))
   return bannerImage(selected,'featured')+'<h2>'+t('Metallic colours','Metallic-Farben')+'</h2>'+
     '<div class="grid swatches">'+colours.map((c,i)=>button('<span style="--swatch:'+c+'">'+((state.theme||0)===i?'✓':i+1)+'</span>',()=>manual({theme:i,custom:null}),(state.theme||0)===i?'on':'')).join('')+'</div>'+
     button(t('Match colours to design','Farben an Design anpassen')+' · '+(state.match===false?t('Off','Aus'):t('On','An')),()=>{
@@ -100,7 +137,7 @@ function designPanel(){
       if(state.match)state.theme=matches[selected]
       save();draw()
     },'wide')+appearance()+'<h2>Designs</h2><div class="grid banners"><div class="clean">'+clean.map(card).join('')+'</div>'+
-    '<div class="original">'+regular.map(card).join('')+'</div></div>'
+    '<div class="original">'+regular.map(card).join('')+'</div><div class="newArt">'+slots.slice(22).map(card).join('')+'</div></div>'
 }
 function topBar(){
   const count=state.notes.filter(n=>!n.read).length

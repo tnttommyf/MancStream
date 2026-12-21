@@ -145,7 +145,7 @@ final class Xtream {
     }
     private func artwork(_ raw:Any?) -> URL? {
         let value=Self.text(raw)
-        guard !value.isEmpty,let url=Playlist.webURL(value,base:URL(string:root+"/")),
+        guard !["","0","null","false","n/a","none","undefined","-"].contains(value.lowercased()),let url=Playlist.webURL(value,base:URL(string:root+"/")),
               source.allowHTTP || url.scheme=="https",url.user==nil,url.password==nil,
               !url.absoluteString.contains(path),!url.absoluteString.lowercased().contains("password=")
         else { return nil }
@@ -167,7 +167,7 @@ final class Xtream {
         let group=parent?.group ?? groups[cat] ?? (cat.isEmpty ? "Other" : "#"+cat)
         var meta=["xcID":"xc-"+type+"-"+id,"kind":kind]
         var name=Self.text(row["name"])
-        let keysForImage=series ? ["cover","stream_icon","movie_image"] : ["stream_icon","cover","movie_image"]
+        let keysForImage=series ? ["cover","stream_icon","movie_image"] : ["stream_icon","cover","movie_image","cover_big","poster"]
         var logo=keysForImage.compactMap{artwork(row[$0])}.first ?? artwork(info?["movie_image"])
         let tmdb=Self.text(row["tmdb_id"])
         if Self.valid(tmdb) {meta["tmdb"]=tmdb}
@@ -179,7 +179,7 @@ final class Xtream {
             logo=artwork(info?["movie_image"]) ?? logo ?? parent.logo
             meta["parentID"]=parent.id
         }
-        for (src,dest) in [("epg_channel_id","tvg-id"),("year","year"),("releaseDate","release"),("cast","cast"),("director","director"),("plot","plot")] {
+        for (src,dest) in [("added","added"),("last_modified","modified"),("epg_channel_id","tvg-id"),("year","year"),("releaseDate","release"),("cast","cast"),("director","director"),("plot","plot")] {
             let value=Self.text(row[src])
             if !value.isEmpty { meta[dest]=String(value.prefix(1500)) }
         }
@@ -240,7 +240,7 @@ final class Xtream {
         guard returned.isEmpty || returned==id else {throw XCFailure("format")}
         var urls=[URL]()
         for row in [movie,info] {
-            for field in ["stream_icon","cover","movie_image","cover_big"] {
+            for field in ["stream_icon","cover","movie_image","cover_big","poster"] {
                 if let url=artwork(row[field]),!urls.contains(url){urls.append(url)}
             }
         }
