@@ -27,14 +27,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     boolean destroyed;
     final okhttp3.OkHttpClient transport=new okhttp3.OkHttpClient.Builder()
         .connectTimeout(8,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
-        .followRedirects(true).followSslRedirects(true)
-        .addNetworkInterceptor(chain->{
-            if(chain.call().request().isHttps()&&!chain.request().isHttps())throw new javax.net.ssl.SSLException("HTTPS downgrade");
-            return chain.proceed(chain.request());
-        }).build();
+        .build();
+    private okhttp3.OkHttpClient mediaClient(){
+        return MediaNetwork.client(transport,MediaNetwork.plainMedia(sources.optJSONObject(selected)));
+    }
     private ExoPlayer createPlayer(boolean preview){
         androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http=
-            new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(transport).setUserAgent("MancStream/2.2.2 (Android)");
+            new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(mediaClient()).setUserAgent("MancStream/2.2.3 (Android)");
         androidx.media3.exoplayer.source.DefaultMediaSourceFactory media=
             new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(http);
         media.setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1));
@@ -120,15 +119,39 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         }catch(Exception e){finish();return;}
         web=new WebView(this);
         root.addView(web);
+        web.setWebChromeClient(new WebChromeClient());
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setSupportZoom(false);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.setWebViewClient(new WebViewClient(){
-            @Override public void onPageFinished(WebView view,String url){
-                if(!"file:///android_asset/index.html".equals(url))return;
-                try(InputStream input=getAssets().open("android-library.js")){js(new String(limited(input),"UTF-8"));}
-                catch(IOException ignored){}
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
+                android.net.Uri uri=request.getUrl();
+                if("http".equals(uri.getScheme()))return new WebResourceResponse("text/plain",null,null);
+                if(!"artwork.mancstream.invalid".equals(uri.getHost()))return null;
+                if(uri.getLastPathSegment()==null)return new WebResourceResponse("image/jpeg",null,null);
+                String address=posterAddresses.get(uri.getLastPathSegment());
+                if(address!=null){
+                    try{
+                        okhttp3.Request image=new okhttp3.Request.Builder().url(address).build();
+                        try(okhttp3.Response response=posterTransport.newCall(image).execute()){
+                            if(response.isSuccessful()&&response.body()!=null){
+                                String mime=response.header("Content-Type","image/jpeg").split(";")[0];
+                                if(mime.startsWith("image/")&&!mime.contains("svg")){
+                                    InputStream input=response.body().byteStream();
+                                    ByteArrayOutputStream data=new ByteArrayOutputStream();
+                                    byte[] buf=new byte[8192];
+                                    for(int n;(n=input.read(buf))!=-1;){
+                                        if(data.size()+n>5_000_000)throw new IOException();
+                                        data.write(buf,0,n);
+                                    }
+                                    return new WebResourceResponse(mime,null,new ByteArrayInputStream(data.toByteArray()));
+                                }
+                            }
+                        }
+                    }catch(IOException|IllegalArgumentException ignored){}
+                }
+                return new WebResourceResponse("image/jpeg",null,null);
             }
             @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){
                 root.removeView(view);view.destroy();destroyed=true;
@@ -144,9 +167,23 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 });
             }
         },"Native");
-        web.loadUrl("file:///android_asset/index.html");
+        android.content.pm.PackageInfo engine=WebView.getCurrentWebViewPackage();
+        boolean compat=engine==null||engine.versionName==null;
+        if(!compat){
+            try{compat=Integer.parseInt(engine.versionName.split("[.]")[0])<93;}
+            catch(NumberFormatException ignored){compat=true;}
+        }
+        web.loadUrl("file:///android_asset/"+(compat?"compat.html":"index.html"));
     }
     void js(String s){if(!destroyed&&!isFinishing())web.evaluateJavascript(s,null);}
+    private final Map<String,String> posterAddresses=new ConcurrentHashMap<>();
+    private volatile okhttp3.OkHttpClient posterTransport;
+    private String imageAddress(String url){
+        if(!url.startsWith("http://")||!MediaNetwork.plainMedia(sources.optJSONObject(selected)))return url;
+        String token=UUID.nameUUIDFromBytes(url.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        posterAddresses.put(token,url);
+        return "https://artwork.mancstream.invalid/"+token;
+    }
     final Map<String,JSONObject> byId=new HashMap<>();
     void publish(boolean loading,boolean error){publish(loading,error,"",items);}
     void publish(boolean loading,boolean error,String parent,JSONArray payload){
@@ -181,7 +218,16 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(offset>=payload.length()){js("window.endBatch()");return;}
         JSONArray batch=new JSONArray();
         int end=Math.min(offset+250,payload.length());
-        for(int i=offset;i<end;i++)batch.put(payload.opt(i));
+        for(int i=offset;i<end;i++){
+            JSONObject row=payload.optJSONObject(i);
+            String logo=row.optString("logo");
+            if(logo.startsWith("http://")){
+                try{
+                    JSONObject copy=new JSONObject(row, new String[]{"id","name","kind","group","meta"});
+                    batch.put(copy.put("logo",imageAddress(logo)));
+                }catch(JSONException e){batch.put(row);}
+            }else batch.put(row);
+        }
         web.evaluateJavascript("window.appendBatch(JSON.parse("+JSONObject.quote(batch.toString())+"))",v->deliver(ticket,end,payload));
     }
     void check(){
@@ -206,8 +252,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             artwork.execute(()->{
                 String poster="";
                 try{poster=new Xtream(source).vod(id)[1];}catch(Exception ignored){}
-                String safe=JSONObject.quote(poster);
-                runOnUiThread(()->js("window.androidPoster?.("+JSONObject.quote(key)+","+safe+")"));
+                String result=poster;
+                runOnUiThread(()->{
+                    if(sources.optJSONObject(selected)==source)js("window.androidPoster?.("+JSONObject.quote(key)+","+JSONObject.quote(imageAddress(result))+")");
+                });
             });
             return;
         }
@@ -304,6 +352,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         String value=o.optString("value");
         switch(o.getString("op")){
             case "ready":
+                try(InputStream input=getAssets().open("android-library.js")){js(new String(limited(input),"UTF-8"));}
                 js("window.boot("+JSONObject.quote(prefs.getString("state","{}"))+")");
                 setClock(prefs.getLong("sleepUntil",0));open(prefs.getString("selected",""));break;
             case "seek":if(player!=null)player.seekTo((long)(1000*o.getDouble("seconds")));break;
@@ -321,7 +370,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             case "file":startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),1);break;
             case "preset":savePreset(o);break;
             case "add":
-                if(!value.startsWith("https://"))throw new IOException();
+                URL endpoint=new URL(value);
+                if(endpoint.getUserInfo()!=null||endpoint.getHost().isEmpty()||
+                    !("https".equals(endpoint.getProtocol())||("http".equals(endpoint.getProtocol())&&o.optBoolean("allowHTTP"))))
+                    throw new IOException();
                 add(UUID.randomUUID().toString(),o);break;
             case "delete":
                 if(!sources.has(value))return;
@@ -415,8 +467,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         clearPreview();
         int token=++generation;
         String id=sources.has(requested)?requested:sources.length()>0?sources.keys().next():"";
-        if(!selected.equals(id)){items=new JSONArray();streams.clear();}
+        if(!selected.equals(id)){items=new JSONArray();streams.clear();byId.clear();posterAddresses.clear();}
         selected=id;
+        posterTransport=mediaClient().newBuilder().callTimeout(8,TimeUnit.SECONDS).build();
         prefs.edit().putString("selected",id).apply();
         JSONObject source=sources.optJSONObject(id);
         boolean provider=source!=null&&"provider".equals(source.optString("kind"));
@@ -454,11 +507,17 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 Xtream client=provider?new Xtream(source):null;
                 JSONArray list=provider?client.catalogue(urls,action->{
                     if(token!=generation)throw new CancellationException();
-                    runOnUiThread(()->{if(token==generation){stage=action;publish(true,false);}});
+                    runOnUiThread(()->{if(token==generation&&!stage.equals(action)){stage=action;publish(true,false);}});
                 }):load(source,id,urls);
                 if(list.length()==0)throw new Xtream.Failure("empty");
                 if(token!=generation)return;
-                if(provider&&!client.warning.isEmpty()&&saved.exists())throw new Xtream.Failure(client.warning);
+                if(provider&&!client.warning.isEmpty()&&saved.exists()){
+                    try(InputStream input=new android.util.AtomicFile(saved).openRead()){
+                        CatalogFile cached=CatalogFile.read(input,key(),source);
+                        if(cached==null)throw new Xtream.Failure(client.warning);
+                        client.retainIncomplete(list,urls,cached.rows,cached.urls);
+                    }
+                }
                 android.util.AtomicFile target=new android.util.AtomicFile(saved);
                 FileOutputStream output=target.startWrite();
                 try{
@@ -484,49 +543,16 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             base=new URL(address);
             if(kind.equals("direct"))body="#EXTINF:-1,"+o.getString("name")+"\n"+address;
             else{
-                HttpURLConnection c=(HttpURLConnection)base.openConnection();
-                c.setConnectTimeout(15000);c.setReadTimeout(30000);
-                try{body=new String(limited(c.getInputStream()),"UTF-8");base=c.getURL();}
-                finally{c.disconnect();}
-                if(body.contains("#EXT-X-"))body="#EXTINF:-1,HLS\n"+base;
-            }
-        }
-        if(!body.contains("#EXTINF")&&!body.contains("#EXTM3U"))throw new IOException();
-        JSONArray list=new JSONArray();
-        Pattern attr=Pattern.compile("([\\w-]+)=\"([^\"]*)\"");
-        JSONObject meta=new JSONObject();
-        String name="";
-        MessageDigest sha=MessageDigest.getInstance("SHA-256");
-        for(String raw:body.split("\n")){
-            String line=raw.trim();
-            if(line.startsWith("#EXTINF:")){
-                meta=new JSONObject();
-                Matcher m=attr.matcher(line);
-                while(m.find())meta.put(m.group(1),m.group(2));
-                int comma=line.replaceAll("\"[^\"]*\"","").indexOf(',');
-                boolean quote=false;
-                for(int i=0;i<line.length();i++){
-                    if(line.charAt(i)=='"')quote=!quote;
-                    if(!quote&&line.charAt(i)==','){comma=i;break;}
+                okhttp3.Request request=new okhttp3.Request.Builder().url(base).build();
+                try(okhttp3.Response reply=MediaNetwork.client(transport,o.optBoolean("allowHTTP")).newCall(request).execute()){
+                    if(!reply.isSuccessful()||reply.body()==null)throw new Xtream.Failure("http"+reply.code());
+                    body=new String(limited(reply.body().byteStream()),"UTF-8");
+                    base=reply.request().url().url();
                 }
-                name=comma<0?"":line.substring(comma+1).trim();
-            }else if(line.startsWith("#EXTGRP:"))meta.put("group-title",line.substring(8));
-            else if(!line.isEmpty()&&!line.startsWith("#")){
-                URL u;
-                try{u=new URL(base,line);}catch(Exception e){continue;}
-                if(!u.getProtocol().equals("https")&&!(isPreset(id)&&o.optBoolean("allowHTTP")&&presetHost(u)&&u.getProtocol().equals("http")))continue;
-                String key=Base64.encodeToString(sha.digest(u.toString().getBytes("UTF-8")),Base64.NO_WRAP);
-                String group=meta.optString("group-title","Other");
-                String tag=(group+" "+u.getPath()).toLowerCase(Locale.ROOT);
-                String type=tag.contains("serie")?"series":tag.matches(".*(movie|film|vod|kino|cinema).*")?"movies":"live";
-                JSONObject clean=new JSONObject();
-                for(String k:new String[]{"collection","cast","director","year","plot","release","tvg-id","catchup-source","trailer","intro","recap"})if(meta.has(k))clean.put(k,meta.get(k));
-                if(urls.put(key,u.toString())==null)list.put(new JSONObject().put("name",name.isEmpty()?meta.optString("tvg-name","Stream"):name)
-                    .put("group",group).put("kind",type).put("id",key).put("meta",clean).put("logo",meta.optString("tvg-logo")));
-                meta=new JSONObject();name="";
+
             }
         }
-        return list;
+        return PlaylistRows.parse(body,base,o,urls);
     }
     ArrayList<ExoPlayer> previews=new ArrayList<>();
     FrameLayout deck;
@@ -697,16 +723,19 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     private final android.util.LruCache<String,android.graphics.Bitmap> logos=new android.util.LruCache<>(64);
     private void loadStationIcon(ImageView icon,String address){
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         icon.setTag(address);
         icon.setImageResource(getApplicationInfo().icon);
         if(!address.startsWith("https://")&&!address.startsWith("http://"))return;
         android.graphics.Bitmap cached=logos.get(address);
         if(cached!=null){icon.setImageBitmap(cached);return;}
+        okhttp3.OkHttpClient images=mediaClient().newBuilder().callTimeout(5,TimeUnit.SECONDS).build();
         artwork.execute(()->{
             try{
-                HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
-                c.setConnectTimeout(2500);c.setReadTimeout(2500);
-                try(InputStream in=c.getInputStream()){
+                okhttp3.Request request=new okhttp3.Request.Builder().url(address).build();
+                try(okhttp3.Response response=images.newCall(request).execute()){
+                    if(!response.isSuccessful()||response.body()==null)return;
+                    InputStream in=response.body().byteStream();
                     ByteArrayOutputStream bytes=new ByteArrayOutputStream();
                     byte[] buf=new byte[8192];
                     for(int n;(n=in.read(buf))!=-1;){
@@ -721,8 +750,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     while(Math.max(options.outWidth,options.outHeight)/options.inSampleSize>192)options.inSampleSize*=2;
                     android.graphics.Bitmap image=android.graphics.BitmapFactory.decodeByteArray(data,0,data.length,options);
                     if(image!=null){logos.put(address,image);runOnUiThread(()->{if(address.equals(icon.getTag()))icon.setImageBitmap(image);});}
-                }finally{c.disconnect();}
-            }catch(IOException ignored){}
+                }
+            }catch(IOException|IllegalArgumentException ignored){}
         });
     }
     private LinearLayout stationNotice;

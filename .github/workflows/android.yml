@@ -75,11 +75,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Enable emulator and allow loopback in test build only
+      - name: Enable emulator with the release network policy
         run: |
           sudo chmod 666 /dev/kvm
-          mkdir -p android/src/debug/res/xml
-          sed '/<domain-config /a\        <domain>127.0.0.1</domain>' android/src/main/res/xml/network_security_config.xml > android/src/debug/res/xml/network_security_config.xml
           gradle -p android assembleDebug assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
         with:

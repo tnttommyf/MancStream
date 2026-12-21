@@ -7,7 +7,7 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
         applicationId 'com.mancstream.iptv'
-        versionCode = (project.findProperty('mancReleaseCode') ?: '9').toString().toInteger()
+        versionCode = (project.findProperty('mancReleaseCode') ?: '10').toString().toInteger()
         versionName '2.2.3'
     }
     sourceSets.main.assets.srcDirs = ['../Web','src/main/assets']
@@ -17,6 +17,7 @@ dependencies {
     androidTestImplementation 'androidx.test:core:1.6.1'
     androidTestImplementation 'junit:junit:4.13.2'
     implementation 'com.google.code.gson:gson:2.11.0'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     implementation 'com.google.android.gms:play-services-cast-framework:22.0.0'
@@ -27,3 +28,31 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'androidx.media3:media3-ui:1.6.1'
 }
+
+// Older Android WebViews cannot parse logical assignments. Keep the shared
+// catalogue byte-identical and ship compatibility copies for these devices only.
+def compatDir = layout.buildDirectory.dir('generated/webviewCompat')
+def compatWeb = tasks.register('prepareWebViewCompat') {
+    inputs.files(fileTree('../Web') { include '*.js', 'index.html' })
+    outputs.dir compatDir
+    doLast {
+        def out = compatDir.get().asFile
+        out.mkdirs()
+        def html = file('../Web/index.html').getText('UTF-8')
+        fileTree('../Web').matching { include '*.js' }.each { source ->
+            def original = source.getText('UTF-8')
+            def text = original.replaceAll(/([\w.]+(?:\[[^\]]+\])?)\s*(\|\||\?\?)=/) { all, ref, op ->
+                "${ref}=${ref}${op}"
+            }.replace(".replaceAll(' ','')", ".split(' ').join('')")
+             .replace(".replaceAll('_',' ')", ".split('_').join(' ')")
+             .replace('Object.hasOwn(errors,code)', 'Object.prototype.hasOwnProperty.call(errors,code)')
+            if(text != original) {
+                new File(out,"compat-${source.name}").setText(text,'UTF-8')
+                html = html.replace('src="'+source.name+'"','src="compat-'+source.name+'"')
+            }
+        }
+        new File(out,'compat.html').setText(html,'UTF-8')
+    }
+}
+android.sourceSets.main.assets.srcDir(compatDir)
+tasks.named('preBuild').configure { dependsOn compatWeb }

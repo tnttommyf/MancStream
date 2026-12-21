@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false"/>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">kongskulltv909.org</domain>
-        <domain includeSubdomains="false">guides85792.wd.business-cloud-8.ru</domain>
+    <!-- CDN hosts vary by channel and segment. Enforce the selected playlist's
+         permission at each media hop in MediaNetwork, including redirects.
+         Credentials use Xtream's separate, same-host API transport. -->
+    <base-config cleartextTrafficPermitted="true"/>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">apple.com</domain>
+        <domain includeSubdomains="true">mzstatic.com</domain>
+        <domain includeSubdomains="true">googleapis.com</domain>
     </domain-config>
 </network-security-config>

@@ -70,7 +70,7 @@ final class Xtream {
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             c.setRequestProperty("Accept","application/json");
-            c.setRequestProperty("User-Agent","MancStream/2.2.2 (Android)");
+            c.setRequestProperty("User-Agent","MancStream/2.2.3 (Android)");
             c.setConnectTimeout(8000);
             c.setReadTimeout(60000);
             int status;
@@ -122,7 +122,21 @@ final class Xtream {
             boolean map=r.peek()==JsonToken.BEGIN_OBJECT;
             if(map)r.beginObject();else r.beginArray();
             while(r.hasNext()){
-                if(map&&!r.nextName().matches("[0-9]+"))throw new Failure("format");
+                if(map){
+                    String key=r.nextName();
+                    if(!key.matches("[0-9]+")){
+                        if(Arrays.asList("data","results","movies","series","streams","categories").contains(key)&&r.peek()==JsonToken.BEGIN_ARRAY){
+                            r.beginArray();
+                            while(r.hasNext()){
+                                JsonElement child=JsonParser.parseReader(r);
+                                if(child.isJsonObject())consume.read(child.getAsJsonObject());
+                            }
+                            r.endArray();continue;
+                        }
+                        if(key.equals("error")||key.equals("user_info"))throw new Failure("format");
+                        r.skipValue();continue;
+                    }
+                }
                 JsonElement item=JsonParser.parseReader(r);
                 if(item.isJsonObject())consume.read(item.getAsJsonObject());
             }
@@ -144,13 +158,20 @@ final class Xtream {
         String id=text(row,parent!=null?"id":show?"series_id":"stream_id");
         if(parent!=null&&!id.matches("[0-9]+"))id=text(row,"episode_id");
         if(parent!=null&&!id.matches("[0-9]+"))id=text(row,"stream_id");
-        if(parent==null&&!show&&!id.matches("[0-9]+"))id=text(row,"id");
+        if(parent==null&&!id.matches("[0-9]+"))id=text(row,"id");
+        if(show&&!id.matches("[0-9]+"))id=text(row,"stream_id");
         if(!id.matches("[0-9]+"))return;
         String type=show?"show":kind.equals("movies")?"movie":kind;
         String key="xc-"+type+"-"+id;
         if(!seen.add(key))return;
         String group=text(row,"category_id"),name=text(row,"name");
+        if(group.isEmpty()&&row.has("category_ids")&&row.get("category_ids").isJsonArray()){
+            JsonArray ids=row.getAsJsonArray("category_ids");
+            if(ids.size()>0&&ids.get(0).isJsonPrimitive())group=ids.get(0).getAsString();
+        }
+        if(name.isEmpty())name=text(row,"title");
         String cover=logo(text(row,show?"cover":"stream_icon"));
+        if(cover.isEmpty())cover=logo(text(row,"stream_icon"));
         if(cover.isEmpty())cover=logo(text(row,"cover"));
         if(cover.isEmpty())cover=logo(text(row,"movie_image"));
         if(cover.isEmpty())cover=logo(text(row,"cover_big"));
@@ -182,41 +203,62 @@ final class Xtream {
         list.put(new JSONObject().put("id",key).put("name",name.isEmpty()?"#"+id:name).put("group",group)
             .put("logo",cover).put("kind",kind).put("meta",meta));
     }
+    private final Set<String> incomplete=new HashSet<>();
+    private void failed(String kind,String action,String why){
+        incomplete.add(kind);
+        warning=action+":"+why;
+    }
+    void retainIncomplete(JSONArray list,Map<String,String> urls,JSONArray old,Map<String,String> oldUrls)throws Exception{
+        Set<String> seen=new HashSet<>();
+        for(int i=0;i<list.length();i++)seen.add(list.getJSONObject(i).getString("id"));
+        for(int i=0;i<old.length();i++){
+            JSONObject row=old.getJSONObject(i);
+            String key=row.getString("id");
+            if(incomplete.contains(row.optString("kind"))&&seen.add(key)){
+                list.put(row);
+                if(oldUrls.containsKey(key))urls.put(key,oldUrls.get(key));
+            }
+        }
+    }
     JSONArray catalogue(Map<String,String> urls,Progress progress)throws Exception{
         authenticate();
         JSONArray list=new JSONArray();
         Set<String> seen=new HashSet<>();
         for(String[] section:new String[][]{{"live","get_live_categories","get_live_streams"},{"movies","get_vod_categories","get_vod_streams"},{"series","get_series_categories","get_series"}}){
-            int sectionStart=list.length();
-            Map<String,String> groups=new HashMap<>();
+            String kind=section[0],action=section[2];
+            int before=list.length();
+            Map<String,String> groups=new LinkedHashMap<>();
             progress.stage(section[1]);
             try{rows(section[1],row->groups.put(text(row,"category_id"),text(row,"category_name")));}
-            catch(Exception e){warning=section[1]+":"+reason(e);}
-            progress.stage(section[2]);
-            try{
-                int before=list.length();
-                Row accept=row->add(row,section[0],groups,null,"",list,urls,seen);
-                try{rows(section[2],accept);}
+            catch(Exception e){failed(kind,section[1],reason(e));}
+            progress.stage(action);
+            Set<String> populated=new HashSet<>();
+            Row accept=row->{
+                int count=list.length();
+                add(row,kind,groups,null,"",list,urls,seen);
+                if(list.length()>count)populated.add(text(row,"category_id"));
+            };
+            boolean partial=false;
+            try{rows(action,accept);}
+            catch(Exception e){
+                String why=reason(e);
+                if(groups.isEmpty()||!Arrays.asList("format","http404","http504","http500","timeout").contains(why)){
+                    failed(kind,action,why);continue;
+                }
+                partial=true;
+            }
+            // Some panels return an empty, truncated or category-limited global reply.
+            for(String category:groups.keySet()){
+                if(!category.matches("[0-9]+")||(!partial&&populated.contains(category)))continue;
+                progress.stage(action);
+                try{rows(action+"&category_id="+category,accept);}
                 catch(Exception e){
                     String why=reason(e);
-                    if(list.length()!=before||groups.isEmpty()||!(why.equals("format")||why.equals("http404")||why.equals("http504")||why.equals("timeout")))throw e;
-                }
-                if(before==list.length()){
-                    for(String category:groups.keySet()){
-                        if(category.matches("[0-9]+")){
-                            progress.stage(section[2]);
-                            try{rows(section[2]+"&category_id="+category,accept);}
-                            catch(Exception failure){
-                                String code=reason(failure);
-                                if(!code.equals("http404"))throw failure;
-                                warning=section[2]+":"+code;
-                            }
-                        }
-                    }
+                    failed(kind,action,why);
+                    if(Arrays.asList("http401","http403","http429","dns","connect","tls","timeout").contains(why))break;
                 }
             }
-            catch(Exception e){warning=section[2]+":"+reason(e);}
-            if(!groups.isEmpty()&&list.length()==sectionStart&&warning.isEmpty())warning=section[2]+":empty";
+            if(list.length()==before&&!incomplete.contains(kind))failed(kind,action,"empty");
         }
         if(list.length()==0)throw new Failure(warning.isEmpty()?"empty":warning);
         return list;
