@@ -1,3 +1,5 @@
+import SwiftUI
+import AVFoundation
 import XCTest
 @testable import MediaHost
 
@@ -61,6 +63,80 @@ final class DecoderTests:XCTestCase {
             XCTAssertFalse(session.running)
             session.close()
             if file=="h264.mkv" {XCTAssertTrue(seen)}
+        }
+    }
+}
+
+private struct SurfaceProbe: UIViewRepresentable {
+    let surface: UIView
+    func makeUIView(context: Context) -> UIView { surface }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+extension DecoderTests {
+    @MainActor func testViewport() {
+        let surface = UIView()
+        func screen(_ expanded: Bool, _ controls: Bool) -> some View {
+            PlaybackViewport(expanded: expanded) {
+                SurfaceProbe(surface: surface).overlay {
+                    if controls { Color.white.frame(width: 200, height: 50) }
+                }
+            }
+        }
+        let host = UIHostingController(rootView: screen(false,true))
+        host.safeAreaRegions = []
+        let size = CGSize(width: 844, height: 390)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(surface.bounds.width, 390 * 16.0 / 9, accuracy: 1)
+        let parent = surface.superview
+        for visible in [true,false,true,false] {
+            host.rootView = screen(true,visible)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            XCTAssertEqual(surface.bounds.size,size)
+            XCTAssertTrue(surface.superview === parent)
+        }
+    }
+
+    @MainActor func testPlaybackClocks() async throws {
+        for file in ["sync.mp4","sync.mkv"] {
+            let url = URL(string:"http://127.0.0.1:8080/"+file)!
+            let session = PlaybackSession(url:url)
+            defer { session.close() }
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes:nil)
+            if file.hasSuffix("mp4") {
+                let item = AVPlayerItem(url:url)
+                item.add(output)
+                session.player.replaceCurrentItem(with:item)
+                session.player.play()
+            } else {
+                session.decode(from:0)
+            }
+            var offsets = [Double]()
+            for _ in 0..<1250 {
+                try await Task.sleep(nanoseconds:100_000_000)
+                let time = session.position
+                if time >= 120 { break }
+                guard time > 2, session.running else { continue }
+                if let info = session.decoder?.dynamicInfo {
+                    offsets.append(abs(info.audioVideoSyncDiff))
+                } else {
+                    let clock = session.player.currentTime()
+                    var pts = CMTime.invalid
+                    if output.copyPixelBuffer(forItemTime:clock,itemTimeForDisplay:&pts) != nil, pts.isNumeric {
+                        offsets.append(abs(pts.seconds-clock.seconds))
+                    }
+                }
+            }
+            XCTAssertGreaterThan(session.position,115)
+            XCTAssertGreaterThan(offsets.count,800)
+            guard !offsets.isEmpty else { continue }
+            let p95 = offsets.sorted()[offsets.count*95/100]
+            let info = session.decoder?.dynamicInfo
+            let drops = info.map { Int($0.droppedVideoFrameCount) } ?? session.player.currentItem?.accessLog()?.events.last?.numberOfDroppedVideoFrames
+            print("SYNC_METRIC",file,session.position,"samples",offsets.count,"p95 seconds",p95,"drops",drops as Any,"fps",info?.displayFPS as Any)
+            XCTAssertLessThan(p95,0.1)
         }
     }
 }

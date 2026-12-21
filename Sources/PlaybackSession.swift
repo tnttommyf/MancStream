@@ -94,6 +94,9 @@ struct StreamHealth {
         stopMedia(deactivate:false)
         activate()
         KSOptions.logger=SilentDecoderLog()
+        // Poll at display cadence so a late frame can catch up on the next
+        // refresh. KSPlayer still schedules presentation against audio PTS.
+        KSOptions.preferredFrame = false
         let options=KSOptions()
         options.hardwareDecode=true
         options.userAgent="MancStream/2.2.2"

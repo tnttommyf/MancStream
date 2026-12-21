@@ -1,7 +1,7 @@
 name: iOS build
 on:
   push:
-    branches: [main, mancstream-v2]
+    branches: [main, mancstream-v2, ios/av-fix-build14]
   workflow_dispatch:
 jobs:
   build:
@@ -28,16 +28,16 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/MancStream.app Payload/
-          zip -qr MancStream-2.3.3.ipa Payload
-          unzip -t MancStream-2.3.3.ipa
-          python3 Tests/package.py MancStream-2.3.3.ipa
-          zip -q MancStream-iPhone-2.3.3.zip MancStream-2.3.3.ipa
+          zip -qr MancStream-2.3.2.ipa Payload
+          unzip -t MancStream-2.3.2.ipa
+          python3 Tests/package.py MancStream-2.3.2.ipa
+          zip -q MancStream-iPhone-2.3.2.zip MancStream-2.3.2.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: MancStream-IPA
           path: |
-            MancStream-2.3.3.ipa
-            MancStream-iPhone-2.3.3.zip
+            MancStream-2.3.2.ipa
+            MancStream-iPhone-2.3.2.zip
   compatibility:
     runs-on: macos-15
     permissions:
@@ -53,7 +53,7 @@ jobs:
           /tmp/probe h264.* hevc.* av1.* vp* mpeg* legacy.flv wmv.* tone.* hls.m3u8
   simulator:
     runs-on: macos-15
-    timeout-minutes: 18
+    timeout-minutes: 26
     permissions:
       contents: read
     steps:
@@ -70,4 +70,6 @@ jobs:
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys,os; rows=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(rows,key=lambda k:k.endswith("iOS-"+os.environ["SDK"]),reverse=True) if "iOS-26" in k for d in rows[k] if d["name"].startswith("iPhone")))')
           python3 Tests/samples.py &
           trap 'kill $!' EXIT
-          xcodebuild -project MancStream.xcodeproj -scheme DecoderCheck -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test
+          set -o pipefail
+          xcodebuild -project MancStream.xcodeproj -scheme DecoderCheck -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test | tee /tmp/playback.log
+          grep 'SYNC_METRIC' /tmp/playback.log | while read -r line; do echo "::notice::$line"; done

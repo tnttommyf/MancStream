@@ -23,13 +23,18 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.videoGravity = gravity
+        context.coordinator.requestedGravity = gravity
         context.coordinator.controls.actions=live
         controller.delegate = context.coordinator
         return controller
     }
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         context.coordinator.controls.actions=live
-        controller.videoGravity = gravity
+        // Preserve AVKit's own zoom across progress and overlay updates.
+        if context.coordinator.requestedGravity != gravity {
+            context.coordinator.requestedGravity = gravity
+            controller.videoGravity = gravity
+        }
         if controller.player !== player { controller.player = player }
     }
     func makeCoordinator() -> Coordinator { Coordinator(transition) }
@@ -37,6 +42,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         coordinator.controls.remove()
     }
     @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
+        var requestedGravity: AVLayerVideoGravity?
         let transition:()->Void
         init(_ transition:@escaping()->Void){self.transition=transition;super.init()}
         func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController){transition()}
@@ -189,13 +195,14 @@ struct PlayerScreen: View {
         }
     }
     private var video: some View {
-        ZStack {
+        PlaybackViewport(expanded:expanded) {
             if let engine=session.decoder {
                 DecoderSurface(engine:engine,gravity:gravity)
-                if !locked && (!expanded || showing) { DecoderControls(engine:engine,german:german) }
+                    .overlay {
+                        if !locked && (!expanded || showing) { DecoderControls(engine:engine,german:german) }
+                    }
             } else { NativeVideoPlayer(player:session.player,gravity:gravity,live:live,transition:session.protectTransition) }
         }
-            .aspectRatio(expanded ? nil : 16/9,contentMode:.fit)
             .simultaneousGesture(TapGesture().onEnded { if expanded {reveal()} })
             .overlay(alignment:.topLeading) {
                 if notice { StationNotice(station:channel,programme:programme).allowsHitTesting(false) }

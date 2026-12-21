@@ -5,12 +5,26 @@ import KSPlayer
 struct SilentDecoderLog:LogHandler {
     func log(level:LogLevel,message:CustomStringConvertible,file:String,function:String,line:UInt) {}
 }
+// Only the container determines size. The player stays mounted as controls fade.
+struct PlaybackViewport<Content: View>: View {
+    let expanded: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            if expanded { Color.clear }
+            else { Color.clear.aspectRatio(16/9, contentMode: .fit) }
+        }.overlay { content().frame(maxWidth: .infinity, maxHeight: .infinity) }
+    }
+}
+
 struct DecoderSurface:UIViewRepresentable {
     let engine:KSMEPlayer
     let gravity:AVLayerVideoGravity
     func makeUIView(context:Context)->UIView {engine.view ?? UIView()}
     func updateUIView(_ uiView:UIView,context:Context){
-        engine.contentMode=gravity == .resizeAspectFill ? .scaleAspectFill : gravity == .resize ? .scaleToFill:.scaleAspectFit
+        let mode: UIView.ContentMode = gravity == .resizeAspectFill ? .scaleAspectFill : gravity == .resize ? .scaleToFill:.scaleAspectFit
+        if engine.contentMode != mode { engine.contentMode = mode }
     }
 }
 struct DecoderControls:View {
