@@ -1,0 +1,24 @@
+name: Deliver MancStream 2.3.1
+on:
+  push:
+    branches: [delivery/ios-231-11]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh run download 50894531902 -n MancStream-IPA
+          unzip -tq MancStream-2.3.1.ipa
+          unzip -p MancStream-iPhone-2.3.1.zip | cmp - MancStream-2.3.1.ipa
+          python3 Tests/package.py MancStream-2.3.1.ipa
+          git fetch origin delivery/android-2.3.1-build16
+          git show FETCH_HEAD:MancStream-Android-2.3.1.apk > MancStream-Android-2.3.1.apk
+          echo '80d76bf219f597989e5b09582feac7467e8fc314317cf8c8e080e8eb413288f9  MancStream-Android-2.3.1.apk' | sha256sum -c
+          gh release create multimedia-2.3.1-test1 --target feee75c4f1dc099afb46f63851c7fc5634e52539 --prerelease --title 'MancStream 2.3.1 · Test' --notes 'iPhone Build 11 für lokale Signierung. Android Build 16 signiert. Direkter Hörbuchimport in der Bibliothek. Gerätetest ausstehend.' MancStream-2.3.1.ipa MancStream-iPhone-2.3.1.zip MancStream-Android-2.3.1.apk
