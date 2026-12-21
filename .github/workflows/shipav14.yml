@@ -1,0 +1,21 @@
+name: Deliver MancStream 2.3.2
+on:
+  push:
+    branches: [delivery/ios-232-build14]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh run download 50922816204 -n MancStream-IPA
+          unzip -tq MancStream-2.3.2.ipa
+          unzip -p MancStream-iPhone-2.3.2.zip | cmp - MancStream-2.3.2.ipa
+          python3 Tests/package.py MancStream-2.3.2.ipa
+          gh release create ios-2.3.2-build14 --target fc885f503d3b73b6513f5e928f74435ee09c56fc --prerelease --title 'MancStream iOS 2.3.2 · Build 14' --notes 'iPhone, lokale Signierung erforderlich. Vollbild, Bildtakt und Live-TV inklusive PiP-Übergängen. Sieben Simulatortests bestanden. Gerätetest mit echtem Live-TV und System-PiP ausstehend.' MancStream-2.3.2.ipa MancStream-iPhone-2.3.2.zip
