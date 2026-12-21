@@ -39,6 +39,23 @@ async function api(path,body){
 }
 let lib,active,stop=()=>{},sort='added',term=''
 const inAudioApp=area==='audio'&&query.get('app')==='1'
+const inBookApp=area==='books'&&query.get('app')==='1'
+function bookImport(){
+ const picker=el('input')
+ picker.type='file';picker.multiple=true;picker.hidden=true
+ picker.accept='.epub,.pdf,.txt,.fb2,.cbz,application/pdf,application/epub+zip,text/plain'
+ const open=btn(t('Import','Importieren'),()=>{picker.value='';picker.click()})
+ open.style.cssText='width:100%;margin:12px 0;font-weight:700;color:var(--accent);min-height:50px'
+ const progress=el('div')
+ picker.onchange=run(async()=>{
+  const files=Array.from(picker.files)
+  if(!files.length)return
+  if(files.some(f=>!/[.](epub|pdf|txt|fb2|cbz)$/i.test(f.name)))throw Error(t('Choose EPUB, PDF, TXT, FB2 or CBZ','Bitte EPUB, PDF, TXT, FB2 oder CBZ wählen'))
+  progress.replaceChildren()
+  open.disabled=true
+  try{await upload(files,'','',progress)}finally{open.disabled=false}
+ })
+}
 function readerLogin(){
  const panel=el('details')
  el('summary',t('Open with private address','Mit privater Adresse öffnen'),panel)
@@ -82,10 +99,10 @@ function audioImport(parent){
 }
 function login(){
  main.replaceChildren()
- if(inAudioApp){
+ if(inAudioApp||inBookApp){
   const access=el('details')
   const summary=el('summary',t('Import','Importieren'),access);summary.className='button';summary.style.cssText='display:block;text-align:center;margin:14px 0;color:var(--accent)'
-  el('p',t('Sign in as the owner to import audiobooks.','Zum Importieren mit dem Inhaberpasswort anmelden.'),access)
+  el('p',inBookApp?t('Sign in as the owner to import e-books.','Zum Importieren von E-Books mit dem Inhaberpasswort anmelden.'):t('Sign in as the owner to import audiobooks.','Zum Importieren mit dem Inhaberpasswort anmelden.'),access)
   const pw=field(t('Password','Passwort'),'password',access)
   pw.autocomplete='current-password'
   btn(t('Sign in','Anmelden'),async()=>{await api('login',{name:'owner',password:pw.value});await load()},access)
@@ -98,6 +115,15 @@ function login(){
 }
 async function load(){
  stop();stop=()=>{};main.replaceChildren()
+ if(window.r2Portal&&['youtube','spotify'].includes(area)){
+  const status=await api('account/'+area)
+  if(!status.enabled){say(t('Provider credentials are missing','Entwicklerzugang fehlt'));return}
+  if(!status.linked){
+   btn(t('Connect','Konto verbinden'),async()=>location.assign((await api('connect/'+area,{})).url))
+   return
+  }
+  return service()
+ }
  try{lib=await api('library')}catch(e){if(e.code===401)return login();throw e}
  if(lib.guest&&['spotify','youtube'].includes(area))return login()
  $('#account').textContent=lib.guest?'':lib.name+' '
@@ -107,6 +133,7 @@ async function load(){
  if(['youtube','spotify'].includes(area))return service()
  if(lib.owner){
   if(inAudioApp)audioImport(main)
+  if(inBookApp)bookImport()
   const shared=el('details')
   el('summary',t('Library access','Bibliothekszugang'),shared)
   if(lib.address){
@@ -123,7 +150,7 @@ async function load(){
     catch(e){box.checked=!box.checked;box.disabled=false;throw e}
    })
   }
-  if(!inAudioApp){
+  if(!inAudioApp&&!inBookApp){
   const panel=el('details');el('summary',t('Import','Importieren'),panel)
   for(const folder of [false,true]){
    const file=field(folder?t('Folder','Ordner'):t('Files','Dateien'),'file',panel)
@@ -317,7 +344,7 @@ async function openBook(b){
 }
 function service(){
  const yt=area==='youtube'
- btn(t('Connect','Verbinden'),async()=>location.assign((await api('connect/'+area,{})).url))
+ if(!window.r2Portal)btn(t('Connect','Verbinden'),async()=>location.assign((await api('connect/'+area,{})).url))
  btn(t('Disconnect','Konto trennen'),async()=>{await api('disconnect/'+area,{});await load()})
  const q=field(t('Search','Suche'),'search')
  const type=select(yt?[['video','Videos'],['channel',t('Channels','Kanäle')],['playlist','Playlists']]:[['track','Songs'],['album',t('Albums','Alben')],['artist',t('Artists','Künstler')],['show','Podcasts'],['episode',t('Episodes','Folgen')],['playlist','Playlists']],()=>{})

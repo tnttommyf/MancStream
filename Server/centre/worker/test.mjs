@@ -46,3 +46,20 @@ test('private R2 library',async t=>{
  assert.equal((await call('delete/'+book.id,owner,{})).status,200)
  assert.equal((await call(file,guest)).status,404)
 })
+test('OAuth providers fail closed, generate state and PKCE, reject cross-site callbacks',async t=>{
+ const mf=new Miniflare({modules:true,script:moduleText,r2Buckets:['LIBRARY'],bindings:{OWNER_SECRET:secret,YOUTUBE_ID:'test',YOUTUBE_SECRET:secret},compatibilityDate:'2025-09-01'})
+ t.after(()=>mf.dispose())
+ const get=(path,init)=>mf.dispatchFetch('https://localhost/'+path,init)
+ const post={method:'POST',headers:{'X-MancStream':'1'},body:'{}'}
+ assert.equal((await get('providers/spotify')).status,200)
+ assert.equal((await get('api/connect/spotify',post)).status,503)
+ assert.equal((await get('api/connect/youtube',{method:'POST'})).status,403)
+ const r=await get('api/connect/youtube',post)
+ const url=new URL((await r.json()).url)
+ assert.equal(url.host,'accounts.google.com')
+ assert.equal(url.searchParams.get('code_challenge_method'),'S256')
+ assert.equal(url.searchParams.get('redirect_uri'),'https://localhost/oauth/youtube/callback')
+ const cookie=r.headers.get('set-cookie').split(';')[0]
+ assert.equal((await get('oauth/youtube/callback?state=bad&code=x',{headers:{cookie}})).status,403)
+ assert.equal((await get('api/library',{headers:{cookie}})).status,401)
+})

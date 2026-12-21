@@ -47,7 +47,14 @@ async function route(req,env){
   }
  }
  if(path==='/')return Response.redirect(u.origin+'/books?lang=de',302)
- if(['/audio','/books'].includes(path))return page(html,'text/html')
+ const link=path.match(/^[/](providers|api[/]account|api[/]connect|api[/]disconnect|api[/]service|oauth)[/](youtube|spotify)([/]callback)?$/)
+ if(link){
+  check((link[1]==='oauth')===!!link[3],404)
+  const action=link[3]?'callback':link[1].split('/').pop()
+  check(post===['connect','disconnect','service'].includes(action),405)
+  return provider(req,env,u,action,link[2])
+ }
+ if(['/audio','/books','/spotify','/youtube'].includes(path))return page(html,'text/html')
  if(path==='/static/portal.css')return page(css,'text/css')
  if(path==='/static/portal.js')return page(portal,'text/javascript')
  check(path.startsWith('/api/'),404)
@@ -228,6 +235,122 @@ export default {
   out.headers.set('Referrer-Policy','no-referrer')
   out.headers.set('X-Content-Type-Options','nosniff')
   out.headers.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'")
+  if(['/youtube','/spotify'].includes(new URL(req.url).pathname)){
+   out.headers.set('Referrer-Policy','strict-origin')
+   out.headers.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; img-src 'self' https:; object-src 'none'; base-uri 'none'")
+  }
   return out
  }
+}
+
+// Provider cookies cannot authenticate to the library or to another provider.
+async function provider(req,env,u,op,name){
+ const yt=name==='youtube'
+ const prefix=name.toUpperCase()
+ const client=env[prefix+'_ID'],secret=env[prefix+'_SECRET']
+ const enabled=Boolean(client&&secret&&env.OWNER_SECRET?.length>=24)
+ if(op==='providers'){
+  const r=json({enabled})
+  r.headers.set('Access-Control-Allow-Origin','*')
+  return r
+ }
+ if(!enabled&&op==='account')return json({enabled})
+ check(enabled,503)
+ const redirect_uri=u.origin+'/oauth/'+name+'/callback'
+ const authorize=yt?'https://accounts.google.com/o/oauth2/v2/auth':'https://accounts.spotify.com/authorize'
+ const tokenUrl=yt?'https://oauth2.googleapis.com/token':'https://accounts.spotify.com/api/token'
+ const base=yt?'https://www.googleapis.com/youtube/v3/':'https://api.spotify.com/v1/'
+ const cookieName='__Host-ms-'+name
+ const key=await crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',bytes('oauth/'+name+'/'+env.OWNER_SECRET)),{name:'AES-GCM'},false,['encrypt','decrypt'])
+ async function store(r,data){
+  const iv=crypto.getRandomValues(new Uint8Array(12))
+  const ciphertext=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,bytes(JSON.stringify(data))))
+  const value=btoa(String.fromCharCode(...iv,...ciphertext))
+  check(value.length<3950,502)
+  r.headers.append('Set-Cookie',cookieName+'='+value+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+(data?2592000:0))
+  return r
+ }
+ let session={}
+ const cookie=req.headers.get('cookie')?.split(/;\s*/).find(x=>x.startsWith(cookieName+'='))
+ if(cookie){
+  try{
+   const raw=Uint8Array.from(atob(cookie.slice(cookieName.length+1)),x=>x.charCodeAt(0))
+   session=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(0,12)},key,raw.slice(12))))||{}
+  }catch{}
+ }
+ if(op==='account')return json({enabled,linked:!!session.access&&(session.expires>Date.now()||!!session.refresh)})
+ if(op==='disconnect')return store(json(true),null)
+ if(op==='connect'){
+  const state=id(),verifier=id()+id()
+  const scope=yt?'https://www.googleapis.com/auth/youtube.readonly':'user-library-read playlist-read-private user-follow-read user-modify-playback-state user-read-playback-state'
+  const challenge=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes(verifier))))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
+  const params=new URLSearchParams({response_type:'code',client_id:client,redirect_uri,scope,state,code_challenge:challenge,code_challenge_method:'S256'})
+  if(yt){params.set('access_type','offline');params.set('prompt','consent')}
+  else params.set('show_dialog','true')
+  return store(json({url:authorize+'?'+params}),{state,verifier,until:Date.now()+600000})
+ }
+ async function exchange(params){
+  const headers={'Content-Type':'application/x-www-form-urlencoded'}
+  if(yt)params.client_secret=secret
+  else headers.Authorization='Basic '+btoa(client+':'+secret)
+  params.client_id=client
+  const r=await fetch(tokenUrl,{method:'POST',headers,body:new URLSearchParams(params),redirect:'error'})
+  check(r.ok,401)
+  const data=await r.json()
+  check(data.access_token,502)
+  return {access:data.access_token,refresh:data.refresh_token||session.refresh,expires:Date.now()+1000*(data.expires_in-60)}
+ }
+ if(op==='callback'){
+  const code=u.searchParams.get('code')
+  check(code&&session.until>Date.now()&&session.state===u.searchParams.get('state'),403)
+  const data=await exchange({grant_type:'authorization_code',code,redirect_uri,code_verifier:session.verifier})
+  return store(new Response(null,{status:303,headers:{Location:'/'+name}}),data)
+ }
+ check(session.access,401)
+ let renewed=false
+ if(session.expires<Date.now()){
+  check(session.refresh,401)
+  session=await exchange({grant_type:'refresh_token',refresh_token:session.refresh})
+  renewed=true
+ }
+ const body=await req.json()
+ const q=String(body.q||'').trim().slice(0,160)
+ const action=body.op
+ async function call(path,params={},method='GET',payload){
+  const r=await fetch(base+path+'?'+new URLSearchParams(params),{method,redirect:'error',headers:{Authorization:'Bearer '+session.access,'Content-Type':'application/json'},body:payload?JSON.stringify(payload):undefined})
+  check(r.ok,r.status)
+  return r.status===204?{}:r.json()
+ }
+ let rows=[]
+ if(yt){
+  const opts={part:'snippet',maxResults:20}
+  let data
+  if(['subscriptions','playlists'].includes(action))data=await call(action,{...opts,mine:'true'})
+  else if(action==='likes')data=await call('videos',{...opts,myRating:'like'})
+  else {check(['video','channel','playlist'].includes(action)&&q);data=await call('search',{...opts,q,type:action})}
+  rows=data.items.map(x=>{
+   const s=x.snippet
+   const ref=s.resourceId|| (typeof x.id==='object'?x.id:{[action==='playlists'?'playlistId':'videoId']:x.id})
+   return {id:ref,title:s.title,description:s.description,image:s.thumbnails?.medium?.url}
+  })
+ }else if(['play','pause','next','previous'].includes(action)){
+  let payload
+  if(action==='play'&&body.uri){
+   check(/^spotify:(track|episode|album|playlist|artist):[A-Za-z0-9]+$/.test(body.uri))
+   payload=/^spotify:(track|episode):/.test(body.uri)?{uris:[body.uri]}:{context_uri:body.uri}
+  }
+  await call('me/player/'+action,{},['play','pause'].includes(action)?'PUT':'POST',payload)
+ }else{
+  let data
+  if(['track','episode','album','artist','show','playlist'].includes(action)){
+   check(q)
+   data=(await call('search',{q,type:action,limit:10}))[action+'s'].items
+  }else if(action==='artists')data=(await call('me/following',{type:'artist'})).artists.items
+  else{check(['tracks','albums','shows','playlists'].includes(action));data=(await call('me/'+action,{limit:20})).items}
+  rows=data.filter(Boolean).map(r=>r[action.slice(0,-1)]||r).filter(x=>x.name).map(x=>({
+   title:x.name,uri:x.uri,url:x.external_urls?.spotify,image:(x.images||x.album?.images)?.[0]?.url,
+   description:x.artists?.map(a=>a.name).join(', ')||x.publisher||x.description||''
+  }))
+ }
+ return renewed?store(json(rows),session):json(rows)
 }
