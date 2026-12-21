@@ -7,6 +7,9 @@ permissions:
   contents: read
 jobs:
   apk:
+    permissions:
+      contents: write
+    concurrency: mancstream-android-release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +24,8 @@ jobs:
         run: |
           python3 Tests/xtream_server.py &
           trap 'kill $!' EXIT
-          gradle -p android testDebugUnitTest assembleRelease
+          code=$(Scripts/android-next-code.sh)
+          gradle -p android -PmancReleaseCode="$code" testDebugUnitTest assembleRelease
       - run: python3 Tests/package.py android/build/outputs/apk/release/*.apk
       - name: Check launcher identity
         run: |
@@ -34,15 +38,14 @@ jobs:
           grep -F "application-label:'MancStream'" /tmp/badging.txt
           grep -F "application-icon-" /tmp/badging.txt
       - name: Sign only with the pinned MancStream release key
-        id: signing
         env:
           STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -z "$STORE" && -z "$PASSWORD" ]]; then
-            echo "::warning::Signing secrets absent. No release will be published."
-            exit 0
+          if [[ -z "$STORE" || -z "$PASSWORD" ]]; then
+            echo "::error::Original 2.2.2 release key or password missing. Restore the encrypted backup."
+            exit 1
           fi
           umask 077
           dir=$(mktemp -d)
@@ -50,22 +53,16 @@ jobs:
           printf '%s' "$STORE" | base64 --decode > "$dir/release.p12"
           printf '%s' "$PASSWORD" > "$dir/pass"
           unset STORE PASSWORD
+          export AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
           export APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" /tmp/badging.txt | head -1)
           [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]
           Scripts/android-sign.sh android/build/outputs/apk/release/*.apk "MancStream-Android-$version.apk" "$dir"
-          echo "signed=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
-        if: steps.signing.outputs.signed == 'true'
         with:
           name: MancStream-Android
           path: MancStream-Android-*.apk
-      - uses: actions/upload-artifact@v4
-        if: steps.signing.outputs.signed != 'true'
-        with:
-          name: MancStream-release-input
-          retention-days: 2
-          path: android/build/outputs/apk/release/*.apk
   device:
     runs-on: ubuntu-latest
     timeout-minutes: 18
