@@ -48,7 +48,24 @@ def protect():
     if request.path=='/metadata':return
     if request.method!='GET' and request.method!='HEAD' and request.headers.get('X-MancStream')!='1':abort(403)
     g.user=db().execute('SELECT name,owner FROM users WHERE name=?',(session.get('name'),)).fetchone()
+    if not g.user and session.get('device') and session.get('version')==library_version():
+        if request.path.startswith(('/api/library','/api/progress/','/api/file/','/api/cover/','/api/upload','/api/edit/','/api/delete/','/api/logout')):
+            g.user=dict(name=session['device'],owner=False,guest=True)
+    if request.path=='/api/device':return
     if not g.user and request.path.startswith('/api/') and request.path!='/api/login':abort(401)
+def library_version():
+    address=os.getenv('LIBRARY_ADDRESS','')
+    return hashlib.sha256(address.encode()).hexdigest() if len(address)>=43 else ''
+@app.post('/api/device')
+def device():
+    key=os.getenv('LIBRARY_ADDRESS','')
+    supplied=request.get_json().get('address','')
+    if not library_version() or not isinstance(supplied,str) or not secrets.compare_digest(key.encode(),supplied.encode()):abort(403)
+    if not g.user:
+        session.permanent=True
+        session.setdefault('device','@'+secrets.token_hex(20))
+        session['version']=library_version()
+    return jsonify(True)
 @app.after_request
 def headers(r):
     r.headers.update({'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store',
@@ -88,7 +105,7 @@ def reader():
         else:db().execute('DELETE FROM readers WHERE user=?',(d['name'],))
     return jsonify(True)
 def full():
-    return bool(g.user['owner'] or db().execute('SELECT 1 FROM readers WHERE user=?',(g.user['name'],)).fetchone())
+    return bool(g.user['name'].startswith('@') or g.user['owner'] or db().execute('SELECT 1 FROM readers WHERE user=?',(g.user['name'],)).fetchone())
 def access(book):
     b=db().execute('SELECT * FROM books WHERE id=?',(book,)).fetchone()
     if not b or not(full() or db().execute('SELECT 1 FROM grants WHERE book=? AND user=?',(book,g.user['name'])).fetchone()):abort(404)
@@ -106,7 +123,7 @@ def library():
         rec['files']=parts(b['id'])
         if admin:rec['grants']=[r[0] for r in db().execute('SELECT user FROM grants WHERE book=?',(b['id'],))]
         books.append(rec)
-    return jsonify(readers=[r[0] for r in db().execute("SELECT user FROM readers")] if admin else [],books=books,name=name,owner=admin,users=[r[0] for r in db().execute('SELECT name FROM users WHERE owner=0')] if admin else [])
+    return jsonify(guest=name.startswith('@'),readers=[r[0] for r in db().execute("SELECT user FROM readers")] if admin else [],books=books,name=name,owner=admin,users=[r[0] for r in db().execute('SELECT name FROM users WHERE owner=0')] if admin else [])
 @app.post('/api/upload')
 def start():
     owner();d=request.get_json();name=Path(d['name']).name

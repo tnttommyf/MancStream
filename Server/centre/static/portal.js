@@ -46,7 +46,10 @@ function login(){
 async function load(){
  stop();stop=()=>{};main.replaceChildren()
  try{lib=await api('library')}catch(e){if(e.code===401)return login();throw e}
- $('#account').textContent=lib.name+' '
+ if(lib.guest&&['spotify','youtube'].includes(area))return login()
+ $('#account').textContent=lib.guest?'':lib.name+' '
+ if(lib.guest)btn(t('Owner sign-in','Inhaber-Anmeldung'),login,$('#account'))
+ else
  btn(t('Log out','Abmelden'),async()=>{stop();await api('logout',{});location.reload()},$('#account'))
  if(['youtube','spotify'].includes(area))return service()
  if(lib.owner){
@@ -256,4 +259,11 @@ function service(){
   }
  }
 }
-run(load)()
+run(async()=>{
+ const address=location.hash.slice(1)
+ if(address&&['books','audio'].includes(area)){
+  history.replaceState(null,'',location.pathname+location.search)
+  await api('device',{address})
+ }
+ await load()
+})()

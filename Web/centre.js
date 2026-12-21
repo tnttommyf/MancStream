@@ -29,7 +29,7 @@ function homePicks(m,s){
 function mediaPage(k){
  if(!Object.prototype.hasOwnProperty.call(mediaNames,k))return ''
  const title='<h1>'+mediaNames[k]+'</h1>'
- if(window.centre)return title+centre.page(k)
+ if(window.mancModules)return title+window.mancModules.page(k)
  if(!document.getElementById('centreScript')){
    const script=document.createElement('script')
    script.id='centreScript';script.src='modules.js'
@@ -91,6 +91,7 @@ function openArea(k){
    try{
      const u=new URL('/'+k,state.mediaOrigin)
      if(u.protocol==='https:'&&u.origin===state.mediaOrigin){
+       u.hash=state.libraryFragment||''
        u.searchParams.set('lang',state.de?'de':'en')
        for(const key of ['accent','base','glow'])u.searchParams.set(key,document.body.style.getPropertyValue('--'+key))
        return send('mediaLink',u.href)

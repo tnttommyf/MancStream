@@ -1,5 +1,5 @@
 'use strict'
-window.centre=(()=>{
+window.mancModules=(()=>{
  let country='',genre='',query='',mode='search',results=[],status='',request=0,now=null,feedback=''
  const countries='DE GB US RU FR IT ES TR AT CH NL BE PL PT IE NO DK SE FI GR UA IN JP CA AU BR MX AR ZA KR NZ CZ HU RO IS TH HR RS BG EG ID IL CN PH'.split(' ')
  const input=id=>document.getElementById(id)?.value.trim()||''
@@ -54,11 +54,13 @@ window.centre=(()=>{
  function launch(k){
    try{
      const u=new URL(input('mediaHost'))
-     if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error()
+     if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||(u.hash&&!/^#[a-zA-Z0-9_-]{43,128}$/.test(u.hash)))throw Error()
      state.mediaOrigin=u.origin
+     state.libraryFragment=u.hash
      state.mediaMetadata=document.getElementById('extraMetadata').checked
      save()
      const target=new URL('/'+k,u.origin)
+     if(['audio','books'].includes(k))target.hash=u.hash
      target.searchParams.set('lang',state.de?'de':'en')
      for(const key of ['accent','base','glow'])target.searchParams.set(key,document.body.style.getPropertyValue('--'+key))
      send('mediaLink',target.href)
@@ -68,8 +70,8 @@ window.centre=(()=>{
    if(k==='radio')return radio()
    const publicService=['youtube','spotify'].includes(k)
    return (publicService?button(t('Open official service','Offiziellen Dienst öffnen'),()=>send('mediaLink',k==='youtube'?'https://www.youtube.com/':'https://open.spotify.com/'),'wide metal'):'')+
-     '<h2>'+t('Private MancStream server','Privater MancStream-Server')+'</h2><p>'+t('Your server must be set up first. Sign in on its secure page.','Der Server muss zuerst eingerichtet sein. Melde dich auf seiner geschützten Seite an.')+'</p>'+
-     '<input type="url" id="mediaHost" placeholder="https://" value="'+esc(state.mediaOrigin||'')+'">'+
+     '<h2>'+t('Private MancStream server','Privater MancStream-Server')+'</h2><p>'+t('Enter the private server address once. No reader account needed.','Einmal die private Serveradresse eintragen. Für Bücher ist kein Leserkonto nötig.')+'</p>'+
+     '<input type="password" autocomplete="off" id="mediaHost" placeholder="https://" value="'+esc((state.mediaOrigin||'')+(state.libraryFragment||''))+'">'+
      '<label><input id="extraMetadata" type="checkbox" style="width:auto;vertical-align:middle" '+(state.mediaMetadata?'checked':'')+'>'+t('Send titles and descriptions to this server for German metadata','Titel und Beschreibungen für deutsche Metadaten an diesen Server senden')+'</label>'+
      button(t('Save & open','Speichern & öffnen'),()=>launch(k),'wide metal')+'<p id="mediaMessage" role="alert"></p>'
  }

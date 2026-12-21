@@ -12,13 +12,12 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
 flask --app app account inhaberin --owner
-flask --app app account lisa
 gunicorn --bind 127.0.0.1:8000 -w 1 --threads 8 --timeout 120 app:app
 ```
 
 TLS-Reverse-Proxy auf eigener Domain, mindestens 5 MiB pro Anfrage, keine Zwischenspeicherung, keine Protokolle mit Querystrings oder Anmeldedaten. Login nach Client-IP am Proxy begrenzen. Speicher niemals statisch ausliefern. Dateiimporte nur durch vertrauenswürdige Inhaberin, Prozess und Ressourcen isolieren. Vor Produktivbetrieb Sicherheitsprüfung und Wiederherstellungstest durchführen.
 
-Auf beiden Geräten dieselbe HTTPS-Adresse eintragen. Im Inhaberkonto unter Bibliothekszugang einmal Lisa auswählen. Dies gilt für bestehende und künftige E-Books und Hörbücher. Einzelfreigaben gelten unabhängig und müssen beim Entzug ebenfalls entfernt werden. Downloads bleiben auf dem Gerät. Lisa nutzt ihr eigenes Konto. Das sichere Sitzungscookie läuft nach 90 Tagen Inaktivität ab. Bei Geräteverlust CENTRE_SECRET rotieren, um alle Sitzungen zu beenden.
+Für direkten Lesezugang LIBRARY_ADDRESS serverseitig einmal mit secrets.token_urlsafe(32) erzeugen. Die private Serveradresse besteht aus HTTPS-Origin, einem # und diesem Wert. Einmal in der App eintragen. Wer diese Adresse kennt, erhält ohne Leseranmeldung alle Bücher und Hörbücher. Nicht veröffentlichen. Der Browser entfernt das Fragment vor dem ersten API-Aufruf. Bei Verlust den Wert wechseln und auf beiden Geräten neu eintragen. Keine individuellen Sperren im gemeinsamen Modus. Einzelfreigaben beschränken diesen Zugriff nicht. Nur die Inhaberin meldet sich zum Import an. Fortschritt gilt je Browserprofil und geht bei Cookieverlust für den Leser verloren. Ohne LIBRARY_ADDRESS gilt der Kontomodus.
 
 Import über Dateien oder Ordner, je nach Browser. Bei Unterbrechung dieselbe unveränderte Datei erneut auswählen. Unterstützte Eingaben sind EPUB, PDF, TXT, FB2, CBZ sowie MP3, M4A, M4B, AAC, FLAC, WAV, OGG und Opus. Audio hängt vom Browser ab. Textansicht vereinfacht das Buchlayout. Keine DRM-Entfernung. MOBI, AZW3, CBR und allgemeine ZIP-Importe fehlen. Offline-Dateien werden außerhalb des Portals gespeichert. Fortschritt wird online pro Konto gespeichert, der letzte Schreibzugriff gewinnt.
 
