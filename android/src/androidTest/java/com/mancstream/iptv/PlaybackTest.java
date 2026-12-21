@@ -23,7 +23,6 @@ public class PlaybackTest {
                 ready="true".equals(result[0]);
                 if(!ready)Thread.sleep(1000);
             }
-            assertTrue("Android catalogue UI did not start",ready);
             long until=System.currentTimeMillis()+360000;
             app.onActivity(a->{
                 a.setClock(until);
@@ -78,6 +77,7 @@ public class PlaybackTest {
                 a.setClock(System.currentTimeMillis()-1);
                 assertNull(a.player);
             });
+            assertTrue("Android catalogue UI did not start",ready);
         }
     }
 }

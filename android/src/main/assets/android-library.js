@@ -71,7 +71,7 @@
        const item=itemMap.get(id)
        if(item)item.logo=url
      }else{
-       book.covers||={}
+       book.covers=book.covers||{}
        book.covers[id]=url
      }
      for(const img of document.querySelectorAll('img[data-cover]'))if(img.dataset.cover===id&&!img.hasAttribute('src'))img.src=url
