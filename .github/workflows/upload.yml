@@ -1,0 +1,18 @@
+name: Attach verified android-2.2.3-build10 package
+on:
+  push:
+    branches: [delivery/android-2.2.3-build10]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          echo '2c51e4c121910086bd6cbe68e0ec1bd47dcc36c7c54096a2e36facb5ca510441  MancStream-Android-2.2.3.apk' | sha256sum --check
+          gh release upload 'android-2.2.3-build10' 'MancStream-Android-2.2.3.apk'
+        env:
+          GH_TOKEN: ${{ github.token }}
