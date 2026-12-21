@@ -90,8 +90,7 @@ jobs:
           arch: x86_64
           profile: pixel_5
           disable-animations: true
-          script: |
-            adb reverse tcp:8080 tcp:8080
-            python3 Tests/samples.py > /tmp/fixture.log 2>&1 & gradle -p android connectedDebugAndroidTest
+          emulator-boot-timeout: 300
+          script: Scripts/android-playback-test.sh
       - if: failure()
         run: cat android/build/outputs/androidTest-results/connected/debug/*/TEST-*.xml | head -70
