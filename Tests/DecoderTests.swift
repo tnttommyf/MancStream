@@ -140,3 +140,32 @@ extension DecoderTests {
         }
     }
 }
+
+extension DecoderTests {
+    @MainActor func testRollingLive() async throws {
+        let session = PlaybackSession(url:URL(string:"http://127.0.0.1:8080/rolling.m3u8")!,live:true)
+        defer { session.close() }
+        let item = try XCTUnwrap(session.player.currentItem)
+        let layer = AVPlayerLayer(player:session.player)
+        layer.frame = CGRect(x:0,y:0,width:320,height:180)
+        XCTAssertEqual(item.preferredForwardBufferDuration,0)
+        session.play()
+        var health = StreamHealth()
+        var advances = 0
+        var last = 0.0
+        for second in 0..<90 {
+            try await Task.sleep(nanoseconds:1_000_000_000)
+            if [12,45].contains(second) { session.livePictureTransition(true) }
+            if [14,47].contains(second) { session.livePictureTransition(false) }
+            let now = session.position
+            XCTAssertTrue(session.player.currentItem === item)
+            XCTAssertFalse(health.update(now:Double(second),position:now,playing:session.running,
+                waitingForData:session.player.timeControlStatus == .waitingToPlayAtSpecifiedRate).stalled)
+            if now > last+0.5 { advances += 1 }
+            last=now
+        }
+        print("SYNC_METRIC live advancing seconds",advances,"stalls",item.accessLog()?.events.last?.numberOfStalls as Any)
+        XCTAssertTrue(layer.isReadyForDisplay)
+        XCTAssertGreaterThan(advances,78)
+    }
+}

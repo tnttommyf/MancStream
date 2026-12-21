@@ -15,6 +15,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     var gravity: AVLayerVideoGravity = .resizeAspect
     var live: LiveActions?
     var transition:()->Void
+    var liveTransition: (Bool) -> Void = { _ in }
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
@@ -37,17 +38,25 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         }
         if controller.player !== player { controller.player = player }
     }
-    func makeCoordinator() -> Coordinator { Coordinator(transition) }
+    func makeCoordinator() -> Coordinator { Coordinator(transition,liveTransition) }
     static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator){
         coordinator.controls.remove()
     }
     @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
         var requestedGravity: AVLayerVideoGravity?
         let transition:()->Void
-        init(_ transition:@escaping()->Void){self.transition=transition;super.init()}
-        func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController){transition()}
-        func playerViewControllerWillStopPictureInPicture(_ playerViewController:AVPlayerViewController){transition()}
+        let liveTransition:(Bool)->Void
+        init(_ transition:@escaping()->Void,_ liveTransition:@escaping(Bool)->Void){
+            self.transition=transition
+            self.liveTransition=liveTransition
+            super.init()
+        }
+        func playerViewControllerDidStartPictureInPicture(_ controller:AVPlayerViewController){liveTransition(false)}
+        func playerViewControllerDidStopPictureInPicture(_ controller:AVPlayerViewController){liveTransition(false)}
+        func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController){transition();liveTransition(true)}
+        func playerViewControllerWillStopPictureInPicture(_ playerViewController:AVPlayerViewController){transition();liveTransition(true)}
         func playerViewController(_ playerViewController:AVPlayerViewController,failedToStartPictureInPictureWithError error:Error){
+            liveTransition(false)
             PlaybackSession.log.error("PiP error code \((error as NSError).code,privacy:.public)")
         }
         let controls=FullScreenStations()
@@ -104,6 +113,7 @@ struct PlayerScreen: View {
     @State private var fallbackAttempted=false
     @State private var triedAlternate=false
     private var visible:[Channel] {
+        if !onlyStars && group.isEmpty && query.isEmpty { return stations }
         let rank=Dictionary(uniqueKeysWithValues:favourites.enumerated().map{($1,$0)})
         let rows=stations.filter { (onlyStars ? rank[$0.id] != nil : group.isEmpty || $0.group==group) &&
             (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
@@ -201,7 +211,7 @@ struct PlayerScreen: View {
                     .overlay {
                         if !locked && (!expanded || showing) { DecoderControls(engine:engine,german:german) }
                     }
-            } else { NativeVideoPlayer(player:session.player,gravity:gravity,live:live,transition:session.protectTransition) }
+            } else { NativeVideoPlayer(player:session.player,gravity:gravity,live:live,transition:session.protectTransition,liveTransition:session.livePictureTransition) }
         }
             .simultaneousGesture(TapGesture().onEnded { if expanded {reveal()} })
             .overlay(alignment:.topLeading) {
@@ -377,7 +387,7 @@ struct PlayerScreen: View {
         }
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime)) { note in
             if let item = note.object as? AVPlayerItem, item === session.player.currentItem {
-                if !stations.isEmpty { interrupted=true;return }
+                if channel.category == .live { interrupted=true;return }
                 clock.check(); if session.expired { return }; session.flush(false)
                 session.close()
                 report(channel.id,0,0,true)
@@ -445,6 +455,9 @@ struct PlayerScreen: View {
                         do {try await Task.sleep(nanoseconds:500_000_000)} catch {break}
                         continue
                     }
+                    if channel.category == .live && interrupted && session.running && item.status == .readyToPlay {
+                        interrupted=false
+                    }
                     let snapshot=health.update(now:ProcessInfo.processInfo.systemUptime,position:session.position,
                         playing:session.running,waitingForData:player.timeControlStatus == .waitingToPlayAtSpecifiedRate || item.status == .unknown)
                     if snapshot.stable && retries>0 {retries=0}
@@ -494,8 +507,16 @@ struct PlayerScreen: View {
                             retries+=1
                             health=StreamHealth()
                             ready=false;buffering=true
+                            let beforeRetry=session.position
                             do { try await Task.sleep(nanoseconds:delay*1_000_000_000) } catch { break }
                             if !session.expired && player.currentItem === item {
+                                // A short recovery or PiP handoff can finish during backoff.
+                                if channel.category == .live && item.status == .readyToPlay &&
+                                    (session.running || (beforeRetry.isFinite && session.position > beforeRetry)) {
+                                    interrupted=false
+                                    retries=max(0,retries-1)
+                                    continue
+                                }
                                 if session.transition || (item.status == .readyToPlay && !interrupted && player.timeControlStatus != .waitingToPlayAtSpecifiedRate) {
                                     retries=max(0,retries-1);continue
                                 }
@@ -508,8 +529,8 @@ struct PlayerScreen: View {
                         buffering=player.timeControlStatus == .waitingToPlayAtSpecifiedRate
                         let p=player.currentTime().seconds
                         if ready && p.isFinite {
-                            if stations.isEmpty && p>0 { lastPosition=p }
-                            if stations.isEmpty && !primed && buffering && player.reasonForWaitingToPlay == .toMinimizeStalls &&
+                            if channel.category != .live && p>0 { lastPosition=p }
+                            if channel.category != .live && !primed && buffering && player.reasonForWaitingToPlay == .toMinimizeStalls &&
                                 item.loadedTimeRanges.contains(where: {
                                     let r=$0.timeRangeValue
                                     return r.start.seconds<=p && r.end.seconds-p>=2.5

@@ -60,6 +60,13 @@ struct StreamHealth {
     func protectTransition(){
         transitioningUntil=ProcessInfo.processInfo.systemUptime+4
     }
+    func livePictureTransition(_ changing: Bool) {
+        guard live else { return }
+        // Cover both sides of AVKit's asynchronous handoff, even if it
+        // takes longer than the original four-second grace period.
+        protectTransition()
+        if changing { transitioningUntil += 6 }
+    }
     func interruption(_ note:Notification){
         guard let raw=note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else{return}
         if raw==AVAudioSession.InterruptionType.began.rawValue {
@@ -144,9 +151,10 @@ struct StreamHealth {
         self.live=live
         self.url = url
         self.player = AVPlayer(url:url)
-        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        // Let AVKit manage the live video handoff to the system PiP layer.
+        player.audiovisualBackgroundPlaybackPolicy = live ? .automatic : .continuesIfPossible
         player.automaticallyWaitsToMinimizeStalling=true
-        player.currentItem?.preferredForwardBufferDuration=live ? 10:2
+        player.currentItem?.preferredForwardBufferDuration=live ? 0:2
     }
     private func activate() {
         do {
@@ -172,9 +180,9 @@ struct StreamHealth {
         if decoder != nil {stopMedia(deactivate:false)}
         player.currentItem?.cancelPendingSeeks()
         let item=AVPlayerItem(url:url)
-        item.preferredForwardBufferDuration=live ? 10:2
+        item.preferredForwardBufferDuration=live ? 0:2
         player.replaceCurrentItem(with:item)
-        if position.isFinite && position>0 { player.seek(to:CMTime(seconds:position,preferredTimescale:600)) }
+        if !live && position.isFinite && position>0 { player.seek(to:CMTime(seconds:position,preferredTimescale:600)) }
         if audioWarning {activate()}
         player.play()
     }
