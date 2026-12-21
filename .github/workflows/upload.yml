@@ -1,0 +1,18 @@
+name: Attach verified iphone-2.2.3-build9 package
+on:
+  push:
+    branches: [delivery/iphone-2.2.3-build9]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          echo '8c5efb6689eccfbf972515b1ded2d85f4dbeb12e33a6146c3d6a7107c6e7edf6  MancStream-iPhone-2.2.3.zip' | sha256sum --check
+          gh release upload 'iphone-2.2.3-build9' 'MancStream-iPhone-2.2.3.zip'
+        env:
+          GH_TOKEN: ${{ github.token }}
