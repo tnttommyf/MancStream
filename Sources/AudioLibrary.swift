@@ -8,7 +8,7 @@ struct AudioLibrary: View, Identifiable {
     @Environment(\.dismiss) private var dismiss
     static func allowed(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == "mancstream.tnttommy-f.workers.dev" &&
-        url.port == nil && url.user == nil && url.path == "/audio"
+        url.port == nil && url.user == nil && ["/audio", "/books"].contains(url.path)
     }
     var body: some View {
         VStack(spacing: 0) {

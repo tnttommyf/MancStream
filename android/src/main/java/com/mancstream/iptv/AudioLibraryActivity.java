@@ -17,7 +17,7 @@ public final class AudioLibraryActivity extends Activity {
     private static boolean allowed(Uri url) {
         return url!=null && "https".equals(url.getScheme()) &&
             "mancstream.tnttommy-f.workers.dev".equals(url.getEncodedAuthority()) &&
-            "/audio".equals(url.getEncodedPath());
+            ("/audio".equals(url.getEncodedPath()) || "/books".equals(url.getEncodedPath()));
     }
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
