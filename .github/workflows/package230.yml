@@ -1,0 +1,24 @@
+name: Deliver MancStream 2.3.0
+on:
+  push:
+    branches: [delivery/ios-230-10]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh run download 50870286740 -n MancStream-IPA
+          unzip -tq MancStream-2.3.0.ipa
+          unzip -p MancStream-iPhone-2.3.0.zip | cmp - MancStream-2.3.0.ipa
+          python3 Tests/package.py MancStream-2.3.0.ipa
+          git fetch origin delivery/android-2.3.0-build15
+          git show FETCH_HEAD:MancStream-Android-2.3.0.apk > MancStream-Android-2.3.0.apk
+          echo '7d193b8dc9148d4f99937fa8c811e1a2d652430caa958417ac478a420a527c4e  MancStream-Android-2.3.0.apk' | sha256sum -c
+          gh release create multimedia-2.3.0-test1 --target c614a876f8eeda45944764dc3a6139ca56c9160c --prerelease --title 'MancStream 2.3.0 · Test' --notes 'iPhone Build 10 für lokale Signierung. Android Build 15 signiert. Online-Bibliothek und externe Dienste benötigen separate Konfiguration.' MancStream-2.3.0.ipa MancStream-iPhone-2.3.0.zip MancStream-Android-2.3.0.apk
