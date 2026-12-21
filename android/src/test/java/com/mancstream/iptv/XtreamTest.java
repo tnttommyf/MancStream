@@ -30,7 +30,15 @@ public class XtreamTest {
         CatalogFile restored=CatalogFile.read(new java.io.ByteArrayInputStream(snapshot),key,source);
         assertEquals(12002,restored.rows.length());
         assertEquals(urls,restored.urls);
+        CatalogFile shows=CatalogFile.read(new java.io.ByteArrayInputStream(snapshot),key,source,Collections.singleton("series"));
+        assertEquals(1,shows.rows.length());
+        assertTrue(shows.urls.isEmpty());
         assertEquals("get_series:dns",restored.warning);
+        assertTrue(CatalogFile.matches(source.toString(),new JSONObject(source.toString()).put("name","Rename")));
+        assertFalse(CatalogFile.matches(source.toString(),new JSONObject(source.toString()).put("user","different")));
+        byte[] truncated=Arrays.copyOf(snapshot,snapshot.length-1);
+        try{CatalogFile.read(new java.io.ByteArrayInputStream(truncated),key,source);fail("Expected truncated cache rejection");}
+        catch(java.io.EOFException expected){}
         snapshot[50]^=1;
         try{CatalogFile.read(new java.io.ByteArrayInputStream(snapshot),key,source);fail("Expected damaged cache rejection");}
         catch(javax.crypto.AEADBadTagException expected){}

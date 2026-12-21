@@ -70,7 +70,7 @@ final class Xtream {
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             c.setRequestProperty("Accept","application/json");
-            c.setRequestProperty("User-Agent","MancStream/2.2.3 (Android)");
+            c.setRequestProperty("User-Agent","MancStream/2.2.4 (Android)");
             c.setConnectTimeout(8000);
             c.setReadTimeout(60000);
             int status;
@@ -208,6 +208,7 @@ final class Xtream {
         incomplete.add(kind);
         warning=action+":"+why;
     }
+    Set<String> missingKinds(){return Collections.unmodifiableSet(incomplete);}
     void retainIncomplete(JSONArray list,Map<String,String> urls,JSONArray old,Map<String,String> oldUrls)throws Exception{
         Set<String> seen=new HashSet<>();
         for(int i=0;i<list.length();i++)seen.add(list.getJSONObject(i).getString("id"));
@@ -236,19 +237,24 @@ final class Xtream {
             Row accept=row->{
                 int count=list.length();
                 add(row,kind,groups,null,"",list,urls,seen);
-                if(list.length()>count)populated.add(text(row,"category_id"));
+                if(list.length()>count){
+                    populated.add(text(row,"category_id"));
+                    if(row.has("category_ids")&&row.get("category_ids").isJsonArray())
+                        for(JsonElement id:row.getAsJsonArray("category_ids"))if(id.isJsonPrimitive())populated.add(id.getAsString());
+                }
             };
             boolean partial=false;
             try{rows(action,accept);}
             catch(Exception e){
                 String why=reason(e);
-                if(groups.isEmpty()||!Arrays.asList("format","http404","http504","http500","timeout").contains(why)){
+                if(groups.isEmpty()||!Arrays.asList("format","http404","http504","http500","http502","http503","timeout","network").contains(why)){
                     failed(kind,action,why);continue;
                 }
                 partial=true;
             }
             // Some panels return an empty, truncated or category-limited global reply.
             for(String category:groups.keySet()){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
                 if(!category.matches("[0-9]+")||(!partial&&populated.contains(category)))continue;
                 progress.stage(action);
                 try{rows(action+"&category_id="+category,accept);}

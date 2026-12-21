@@ -54,20 +54,31 @@ final class CatalogFile {
         }
         out.flush();
     }
+    static boolean matches(String encoded,JSONObject source)throws JSONException{
+        JSONObject old=new JSONObject(encoded);
+        for(String k:new String[]{"kind","value","user","pass","allowHTTP"})
+            if(!old.optString(k).equals(source.optString(k)))return false;
+        return true;
+    }
     static CatalogFile read(InputStream stream,SecretKey key,JSONObject source)throws Exception{
+        return read(stream,key,source,null);
+    }
+    static CatalogFile read(InputStream stream,SecretKey key,JSONObject source,Set<String> kinds)throws Exception{
         DataInputStream in=new DataInputStream(new BufferedInputStream(stream));
         if(in.readInt()!=MAGIC)return null; // 2.2.1
         byte[] nonce=new byte[16];in.readFully(nonce);
         JSONObject header=new JSONObject(readPage(in,key,nonce,-1));
-        if(!header.getString("source").equals(source.toString()))throw new Xtream.Failure("manual");
+        if(!matches(header.getString("source"),source))throw new Xtream.Failure("manual");
         CatalogFile result=new CatalogFile();
         result.account=header.getJSONObject("account");result.warning=header.optString("warning");
         int count=header.getInt("count");
+        if(count<=0)throw new IOException();
         for(int start=0;start<count;start+=128){
             JSONArray page=new JSONArray(readPage(in,key,nonce,start));
             if(page.length()!=Math.min(128,count-start))throw new IOException();
             for(int i=0;i<page.length();i++){
                 JSONObject pair=page.getJSONObject(i),row=pair.getJSONObject("row");
+                if(kinds!=null&&!kinds.contains(row.optString("kind")))continue;
                 result.rows.put(row);
                 if(pair.has("url"))result.urls.put(row.getString("id"),pair.getString("url"));
             }

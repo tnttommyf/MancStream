@@ -1,6 +1,20 @@
 (()=>{
  if(window.androidLibrary)return
  window.androidLibrary=true
+ // Older Android WebViews accept custom properties containing color-mix
+ // but discard the entire gradient when they resolve them.
+ if(!CSS.supports('color','color-mix(in srgb,black,white)')){
+   const fallback=document.createElement('style')
+   fallback.textContent=`
+     body:not(.light){--surface:#040912;--edge:var(--accent)}
+     body.light{--edge:#28364c}
+     body button.metal,body .wide.metal,body input:not([type=range]),body select{
+       background:linear-gradient(var(--base),var(--surface) 72%,var(--base));
+       border-color:var(--edge);color:var(--ink)
+     }
+   `
+   document.head.appendChild(fallback)
+ }
  const baseImage=image,baseRows=catalogueRows,baseStatus=importStatus
  image=(x,cls='')=>{
    if(x.kind!=='live')return baseImage(x,cls)
@@ -12,7 +26,7 @@
    if(img.hasAttribute?.('data-channel')&&img.getAttribute('src')!=='logo.jpg')img.src='logo.jpg'
  },true)
  importStatus=()=>lib.warning&&lib.stage==='restore'&&!lib.error?
-   '<p role="alert">'+t('Cached catalogue incomplete. Tap ↻ to reload.','Gespeicherter Katalog unvollständig. Mit ↻ neu laden.')+'</p>':baseStatus()
+   '<p role="alert">'+t('Recovering missing catalogue data …','Fehlende Katalogdaten werden nachgeladen …')+'</p>':baseStatus()
  catalogueRows=()=>{
    const html=baseRows()
    if(!items.some(x=>x.kind===param)&&(lib.loading||lib.error||lib.warning)){
