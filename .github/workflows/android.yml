@@ -33,9 +33,38 @@ jobs:
           grep -F "package: name='com.mancstream.iptv'" /tmp/badging.txt
           grep -F "application-label:'MancStream'" /tmp/badging.txt
           grep -F "application-icon-" /tmp/badging.txt
+      - name: Sign only with the pinned MancStream release key
+        id: signing
+        env:
+          STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$STORE" && -z "$PASSWORD" ]]; then
+            echo "::warning::Signing secrets absent. No release will be published."
+            exit 0
+          fi
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s' "$STORE" | base64 --decode > "$dir/release.p12"
+          printf '%s' "$PASSWORD" > "$dir/pass"
+          unset STORE PASSWORD
+          export APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" /tmp/badging.txt | head -1)
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+          Scripts/android-sign.sh android/build/outputs/apk/release/*.apk "MancStream-Android-$version.apk" "$dir"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.signed == 'true'
+        with:
+          name: MancStream-Android
+          path: MancStream-Android-*.apk
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.signed != 'true'
         with:
           name: MancStream-release-input
+          retention-days: 2
           path: android/build/outputs/apk/release/*.apk
   device:
     runs-on: ubuntu-latest

@@ -7,3 +7,11 @@ node_modules/
 *.ipa
 *.apk
 __pycache__/
+# Private Android release material
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.gpg
+MancStream-Wiederherstellungscode*
+.mancstream-signing/
