@@ -6,8 +6,8 @@ android {
         minSdk 26
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
-        versionCode 8
-        versionName '2.2.2'
+        versionCode 9
+        versionName '2.2.3'
     }
     sourceSets.main.assets.srcDirs = ['../Web','src/main/assets']
 }

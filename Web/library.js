@@ -114,7 +114,7 @@ function presentation(x){
   return {title:name.replace(/\s+/g,' ').replace(/\s*[-|:]\s*$/,'').trim()||raw,year,quality:[...new Set(quality)].join(' · ')}
 }
 function matchingArt(rows,title,year,series){
-  const normal=s=>fold(s||'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+  const normal=s=>searchKey(s||'')
   const hits=rows.filter(r=>normal(series?r.artistName:r.trackName)===normal(title)
     &&(!year||String(r.releaseDate||'').startsWith(year))
     &&/^https:\/\/[a-z0-9.-]+\.mzstatic\.com\//i.test(r.artworkUrl100||''))

@@ -76,3 +76,11 @@ test('full catalogue ranking and section boundaries',()=>{
  assert.ok(rankedSearch(rows,'form','series').some(x=>x.id==='exact'))
  assert.equal(rankedSearch(rows,'from','movies').length,20000)
 })
+test('cover-only matching tolerates apostrophes, rejects incorrect years or ambiguous art',()=>{
+ const {matchingArt}=require('../Web/library')
+ const row={trackName:'Something’s Wrong With Sarah',releaseDate:'2024-01-02',artworkUrl100:'https://is1.mzstatic.com/image/100x100bb.jpg'}
+ assert.ok(matchingArt([row],'Somethings Wrong With Sarah','2024',false))
+ assert.equal(matchingArt([row],'Somethings Wrong With Sarah','2023',false),'')
+ assert.equal(matchingArt([{...row,trackName:'A Ghost At Gilmore House II'}],'A Ghost At Gilmore House','',false),'')
+ assert.ok(matchingArt([{...row,artistName:'A Ghost at Gilmore House'}],'A Ghost At Gilmore House','',true))
+})

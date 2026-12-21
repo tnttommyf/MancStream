@@ -42,6 +42,8 @@ function designName(file){
   return file.slice(3).replace(/\.[^.]+$/,'').replaceAll('_',' ').replace('New Years Eve','New Year’s Eve')
 }
 const pendingSlots=new Set([18])
+// Keep the original one-based slots so saved banner and palette IDs stay stable.
+const retiredSlots=new Set([2,4,5,7,8,9,10,11,12])
 const matches=[0,5,6,2,10,8,11,3,6,10,4,5,5,8,7,9,2,1,6,3,8,7]
 matches.push(2,2,7,3,5,5,6,1,10,1,12,10,2,2,2,2,8,2,1)
 function pendingCard(file){
@@ -129,7 +131,7 @@ function designPanel(){
   }
   const slots=banners.map((_,i)=>i)
   const clean=slots.filter(i=>banners[i].slice(3).startsWith('Clean '))
-  const regular=slots.filter(i=>i<22&&!clean.includes(i))
+  const regular=slots.filter(i=>i<22&&!retiredSlots.has(i+1)&&!clean.includes(i))
   return bannerImage(selected,'featured')+'<h2>'+t('Metallic colours','Metallic-Farben')+'</h2>'+
     '<div class="grid swatches">'+colours.map((c,i)=>button('<span style="--swatch:'+c+'">'+((state.theme||0)===i?'✓':i+1)+'</span>',()=>manual({theme:i,custom:null}),(state.theme||0)===i?'on':'')).join('')+'</div>'+
     button(t('Match colours to design','Farben an Design anpassen')+' · '+(state.match===false?t('Off','Aus'):t('On','An')),()=>{

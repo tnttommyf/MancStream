@@ -28,9 +28,26 @@ document.addEventListener('error',event=>{
     posterMemory.delete(key);missed.set(key,Date.now()+60000)
     img.removeAttribute('src');return
   }
+  const url=img.getAttribute('src')
+  const id=img.dataset.cover,source=lib.selected
+  if(!img.isConnected)return
+  if(url&&img.dataset.retry!==url){
+    img.dataset.retry=url
+    setTimeout(()=>{
+      if(img.isConnected&&source===lib.selected&&img.dataset.cover===id&&img.getAttribute('src')===url&&!img.naturalWidth){
+        img.removeAttribute('src')
+        img.dataset.retry=url.replace(/&amp;/gi,'&')
+        if(img.dataset.retry!==url)unavailable.add(url)
+        img.src=img.dataset.retry
+      }
+    },1800)
+    return
+  }
+  unavailable.add(url)
   unavailable.add(img.src)
   img.removeAttribute('src')
-  observer.observe(img)
+  if(ios)queueCover(img,true)
+  else observer.observe(img)
 },true)
 const posterTasks=new Map(),posterMemory=new Map(),missed=new Map()
 window.posterResult=(key,bytes)=>{
@@ -52,9 +69,13 @@ window.posterResult=(key,bytes)=>{
         missed.delete(key)
         for(const img of document.querySelectorAll('img[data-cover]:not([src])'))if(img.dataset.cover===task.id)observer.observe(img)
       },8000)
-    }else if(itemMap.get(task.id)?.kind==='movies'){
+    }else if(itemMap.has(task.id)){
       const img=Array.from(document.querySelectorAll('img[data-cover]')).find(el=>el.dataset.cover===task.id)
-      if(img)queueCover(img,true)
+      const logo=itemMap.get(task.id).logo||''
+      const corrected=logo.replace(/&amp;/gi,'&')
+      if(img&&corrected!==logo&&/^https?:\/\//i.test(corrected)&&!unavailable.has(corrected)){
+        for(const target of document.querySelectorAll('img[data-cover]:not([src])'))if(target.dataset.cover===task.id)target.src=corrected
+      }else if(img)queueCover(img,true)
     }
   }
   pumpPosters()
@@ -87,7 +108,11 @@ function queueCover(img,fallback=false){
   const cached=book.covers?.[x.id]
   if(cached&&!unavailable.has(cached)){img.src=cached;return}
   const key=lib.selected+'|'+x.id
-  if(unavailable.has(key)||activeCover?.key===key)return
+  if(unavailable.has(key))return
+  if(activeCover?.key===key){
+    if(activeCover.completed)fallbackQueue.set(key,{...activeCover,img,completed:false,fallback:true})
+    return
+  }
   const title=x.kind==='series'?x.title.replace(/\s*[-:]?\s*S\d+E\d+.*$/i,'').trim():x.title
   if(title.length<2||title.length>160||/https?:|@|[?=&/]/i.test(title))return
   fallbackQueue.set(key,{key,id:x.id,title,fallback,year:x.year,series:x.kind==='series',source:lib.selected,img})
@@ -108,6 +133,7 @@ function pumpCovers(){
 window.coverResult=(key,rows)=>{
   if(activeCover?.key!==key)return
   clearTimeout(coverTimeout)
+  activeCover.completed=true
   const {source,title,year,series,id}=activeCover
   if(lib.selected===source){
     const url=matchingArt(rows,title,year,series)
@@ -117,6 +143,12 @@ window.coverResult=(key,rows)=>{
       if(Object.keys(book.covers).length>600)delete book.covers[Object.keys(book.covers)[0]]
       for(const img of document.querySelectorAll('img[data-cover]'))if(img.dataset.cover===id&&!img.hasAttribute('src'))img.src=url
       deferSave()
+    }else if(!rows.length&&!retried.has('lookup|'+key)){
+      retried.add('lookup|'+key)
+      setTimeout(()=>{
+        if(source!==lib.selected)return
+        for(const img of document.querySelectorAll('img[data-cover]:not([src])'))if(img.dataset.cover===id)observer.observe(img)
+      },9000)
     }else unavailable.add(key)
   }
   setTimeout(()=>{activeCover=null;pumpCovers()},3100)

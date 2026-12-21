@@ -164,7 +164,7 @@ function home(){
     shelf(t('New Movies','Neue Filme'),m)+shelf(t('New Series','Neue Serien'),unique(s,x=>x.show))+
     shelf(t('New Episodes','Neue Folgen'),episodeGroups(s))+
     (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),suggested([...m,...s]))+(last?shelf(t('Because You Watched','Weil du das gesehen hast')+' · '+last.title,suggested(items,last)):''))+
-    shelf(t('Recently Watched Channels','Zuletzt gesehene Sender'),historyOf(l))+favourites()+shelf(t('History','Verlauf'),h)+'</div>'
+    favourites()+'</div>'
 }
 function search(xs){
   return '<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(filter?rankedSearch(xs,filter):xs)
