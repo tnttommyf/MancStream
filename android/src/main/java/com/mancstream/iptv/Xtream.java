@@ -45,7 +45,10 @@ final class Xtream {
     private String liveExt="m3u8";
     final JSONObject account=new JSONObject();
     String warning="";
-    Xtream(JSONObject source)throws Exception{
+    private final SeriesRequests series;
+    Xtream(JSONObject source)throws Exception{this(source,null);}
+    Xtream(JSONObject source,SeriesRequests series)throws Exception{
+        this.series=series;
         base=source.getString("value").trim().replaceAll("/+$","").replaceFirst("/(get|player_api)\\.php$","").replaceAll("/+$","");
         URL server=new URL(base);
         if(server.getHost().isEmpty()||server.getPort()==0||server.getPort()>65535||server.getPath().contains("://"))throw new Failure("address");
@@ -117,32 +120,38 @@ final class Xtream {
             if(list.contains(new JsonPrimitive("ts"))&&!list.contains(new JsonPrimitive("m3u8")))liveExt="ts";
         }
     }
+    private SeriesRequests seriesRequests(){return series==null?new SeriesRequests():series;}
     private void rows(String action,Row consume)throws Exception{
-        try(JsonReader r=request(action)){
-            boolean map=r.peek()==JsonToken.BEGIN_OBJECT;
-            if(map)r.beginObject();else r.beginArray();
-            while(r.hasNext()){
-                if(map){
-                    String key=r.nextName();
-                    if(!key.matches("[0-9]+")){
-                        if(Arrays.asList("data","results","movies","series","streams","categories").contains(key)&&r.peek()==JsonToken.BEGIN_ARRAY){
-                            r.beginArray();
-                            while(r.hasNext()){
-                                JsonElement child=JsonParser.parseReader(r);
-                                if(child.isJsonObject())consume.read(child.getAsJsonObject());
-                            }
-                            r.endArray();continue;
-                        }
-                        if(key.equals("error")||key.equals("user_info"))throw new Failure("format");
-                        r.skipValue();continue;
-                    }
-                }
-                JsonElement item=JsonParser.parseReader(r);
-                if(item.isJsonObject())consume.read(item.getAsJsonObject());
-            }
-            if(map)r.endObject();else r.endArray();
-            if(r.peek()!=JsonToken.END_DOCUMENT)throw new Failure("format");
+        if(action.startsWith("get_series")){
+            seriesRequests().fetch(api,action,r->{readRows(r,consume);return null;});
+            return;
         }
+        try(JsonReader r=request(action)){readRows(r,consume);}
+    }
+    private void readRows(JsonReader r,Row consume)throws Exception{
+        boolean map=r.peek()==JsonToken.BEGIN_OBJECT;
+        if(map)r.beginObject();else r.beginArray();
+        while(r.hasNext()){
+            if(map){
+                String key=r.nextName();
+                if(!key.matches("[0-9]+")){
+                    if(Arrays.asList("data","results","movies","series","streams","categories").contains(key)&&r.peek()==JsonToken.BEGIN_ARRAY){
+                        r.beginArray();
+                        while(r.hasNext()){
+                            JsonElement child=JsonParser.parseReader(r);
+                            if(child.isJsonObject())consume.read(child.getAsJsonObject());
+                        }
+                        r.endArray();continue;
+                    }
+                    if(key.equals("error")||key.equals("user_info"))throw new Failure("format");
+                    r.skipValue();continue;
+                }
+            }
+            JsonElement item=JsonParser.parseReader(r);
+            if(item.isJsonObject())consume.read(item.getAsJsonObject());
+        }
+        if(map)r.endObject();else r.endArray();
+        if(r.peek()!=JsonToken.END_DOCUMENT)throw new Failure("format");
     }
     private String logo(String raw){
         if(raw.trim().matches("(?i)null|false|0|n/a|undefined|none|-|")||raw.contains(path)||raw.toLowerCase(Locale.ROOT).contains("password="))return "";
@@ -295,7 +304,11 @@ final class Xtream {
     JSONArray episodes(JSONObject parent,Map<String,String> urls)throws Exception{
         String id=parent.getJSONObject("meta").getString("seriesID");
         if(!id.matches("[0-9]+"))throw new Failure("format");
-        JsonElement seasons=object("get_series_info&series_id="+id).get("episodes");
+        JsonElement seasons=seriesRequests().fetch(api,"get_series_info&series_id="+id,r->{
+            JsonElement value=JsonParser.parseReader(r);
+            if(!value.isJsonObject())throw new Failure("format");
+            return value.getAsJsonObject().get("episodes");
+        });
         JsonObject groups=new JsonObject();
         if(seasons!=null&&seasons.isJsonObject())groups=seasons.getAsJsonObject();
         else if(seasons!=null&&seasons.isJsonArray()){

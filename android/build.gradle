@@ -7,8 +7,8 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
         applicationId 'com.mancstream.iptv'
-        versionCode = (project.findProperty('mancReleaseCode') ?: '11').toString().toInteger()
-        versionName '2.2.4'
+        versionCode = (project.findProperty('mancReleaseCode') ?: '12').toString().toInteger()
+        versionName '2.2.5'
     }
     sourceSets.main.assets.srcDirs = ['../Web','src/main/assets']
 }
