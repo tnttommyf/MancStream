@@ -1,0 +1,18 @@
+name: Attach verified android-2.3.0-build14 package
+on:
+  push:
+    branches: [delivery/android-2.3.0-build14]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          echo '49bee0309ebc6f44eb60a6925033517ffb7fe7b3a139bafaa9956554caab89c6  MancStream-Android-2.3.0.apk' | sha256sum --check
+          gh release upload 'android-2.3.0-build14' 'MancStream-Android-2.3.0.apk'
+        env:
+          GH_TOKEN: ${{ github.token }}
