@@ -1,0 +1,24 @@
+name: Deliver MancStream 2.3.3
+on:
+  push:
+    branches: [delivery/ios-233-13]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh run download 50910871193 -n MancStream-IPA
+          unzip -tq MancStream-2.3.3.ipa
+          unzip -p MancStream-iPhone-2.3.3.zip | cmp - MancStream-2.3.3.ipa
+          python3 Tests/package.py MancStream-2.3.3.ipa
+          git fetch origin delivery/android-2.3.3-build18
+          git show FETCH_HEAD:MancStream-Android-2.3.3.apk > MancStream-Android-2.3.3.apk
+          echo '51e0d353290919c4fc04a59efd6ed199b876285eb5d4d938e62accf4afe5c60b  MancStream-Android-2.3.3.apk' | sha256sum -c
+          gh release create multimedia-2.3.3-test1 --target ea10c389fbb7af28f64dfefc79c6c3919d61b955 --prerelease --title 'MancStream 2.3.3 · Test' --notes 'iPhone Build 13 für lokale Signierung. Android Build 18 signiert. Direkt in R2 hochgeladene E-Books übernehmen. Spotify entfernt, YouTube und Radio bleiben. Gerätetest ausstehend.' MancStream-2.3.3.ipa MancStream-iPhone-2.3.3.zip MancStream-Android-2.3.3.apk
