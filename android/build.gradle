@@ -4,6 +4,7 @@ android {
     compileSdk 35
     defaultConfig {
         minSdk 26
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
         versionCode 8
         versionName '2.2.2'
@@ -11,6 +12,9 @@ android {
     sourceSets.main.assets.srcDirs = ['../Web','src/main/assets']
 }
 dependencies {
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:core:1.6.1'
+    androidTestImplementation 'junit:junit:4.13.2'
     implementation 'com.google.code.gson:gson:2.11.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
