@@ -1,0 +1,24 @@
+name: Deliver MancStream 2.3.2
+on:
+  push:
+    branches: [delivery/ios-232-12]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh run download 50907128259 -n MancStream-IPA
+          unzip -tq MancStream-2.3.2.ipa
+          unzip -p MancStream-iPhone-2.3.2.zip | cmp - MancStream-2.3.2.ipa
+          python3 Tests/package.py MancStream-2.3.2.ipa
+          git fetch origin delivery/android-2.3.2-build17
+          git show FETCH_HEAD:MancStream-Android-2.3.2.apk > MancStream-Android-2.3.2.apk
+          echo '06641cd970950258202df12c9f6d26121aa4b41a16cccd69857d8084231865cb  MancStream-Android-2.3.2.apk' | sha256sum -c
+          gh release create multimedia-2.3.2-test1 --target b068601c78ac25a0f0165ad64e3cba89bd50a18f --prerelease --title 'MancStream 2.3.2 · Test' --notes 'iPhone Build 12 für lokale Signierung. Android Build 17 signiert. E-Book-Import und offizielle Anmeldeseiten. Kontoverknüpfung erfordert Entwicklerzugänge. Gerätetest ausstehend.' MancStream-2.3.2.ipa MancStream-iPhone-2.3.2.zip MancStream-Android-2.3.2.apk
