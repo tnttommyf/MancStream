@@ -26,6 +26,9 @@ jobs:
       - name: Check launcher identity
         run: |
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          "$AAPT" dump resources android/build/outputs/apk/release/*.apk > /tmp/packaged-resources.txt
+          grep -F "mipmap/ic_launcher" /tmp/packaged-resources.txt
+          grep -F "mipmap/ic_foreground" /tmp/packaged-resources.txt
           "$AAPT" dump badging android/build/outputs/apk/release/*.apk > /tmp/badging.txt
           grep -F "package: name='com.mancstream.iptv'" /tmp/badging.txt
           grep -F "application-label:'MancStream'" /tmp/badging.txt

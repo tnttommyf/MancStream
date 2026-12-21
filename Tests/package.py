@@ -29,8 +29,17 @@ def verify(file):
                 if not ats['NSExceptionDomains'][host]['NSExceptionAllowsInsecureHTTPLoads']:
                     raise ValueError('Missing ATS exception')
         else:
-            assert any(n.endswith('/ic_launcher.xml') for n in package.namelist())
-            assert sum(n.endswith('/ic_foreground.png') for n in package.namelist()) >= 5
+            # AAPT2 shortens res/ paths in optimised release packages.
+            table=package.read("resources.arsc")
+            for key in ["ic_launcher","ic_foreground"]:
+                assert any(key.encode(enc) in table for enc in ("utf-8","utf-16le")),key
+            sizes=set()
+            for name in package.namelist():
+                if name.startswith("res/") and name.endswith(".png"):
+                    with package.open(name) as image:
+                        sizes.add(image.read(24)[16:24])
+            for px in (108,162,216,324,432):
+                assert px.to_bytes(4,"big")*2 in sizes,px
         for path in Path('Web').rglob('*'):
             if path.is_file() and package.read(assets+path.relative_to('Web').as_posix()) != path.read_bytes():
                 raise ValueError(f'Packaged content differs from {path}')
