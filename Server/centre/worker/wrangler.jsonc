@@ -1,0 +1,9 @@
+{
+  "name":"mancstream-library",
+  "main":"index.js",
+  "compatibility_date":"2025-09-01",
+  "workers_dev":true,
+  "preview_urls":false,
+  "r2_buckets":[{"binding":"LIBRARY","bucket_name":"mancstreamlibrary"}],
+  "rules":[{"type":"Text","globs":["**/*.html","**/*.css","**/*.txt"],"fallthrough":true}]
+}

@@ -41,6 +41,7 @@ let lib,active,stop=()=>{},sort='added',term=''
 function login(){
  main.replaceChildren()
  const name=field(t('Account','Konto')),pw=field(t('Password','Passwort'),'password')
+ if(window.r2Portal){name.value='owner';name.readOnly=true}
  btn(t('Sign in','Anmelden'),async()=>{await api('login',{name:name.value,password:pw.value});await load()})
 }
 async function load(){
@@ -55,7 +56,12 @@ async function load(){
  if(lib.owner){
   const shared=el('details')
   el('summary',t('Library access','Bibliothekszugang'),shared)
-  el('p',t('All current and future books and audiobooks. Individual shares remain separate.','Alle bisherigen und zukünftigen Bücher und Hörbücher. Einzelfreigaben gelten unabhängig davon.'),shared)
+  if(lib.address){
+   const address=field(t('Private app address','Private App-Adresse'),'password',shared)
+   address.readOnly=true;address.value=lib.address
+   btn(t('Copy for MancStream','Für MancStream kopieren'),async()=>{await navigator.clipboard.writeText(lib.address);say(t('Copied','Kopiert'))},shared)
+   el('p',t('Anyone with this address can read and download.','Wer diese Adresse hat, kann lesen und herunterladen.'),shared)
+  }else el('p',t('All current and future books and audiobooks. Individual shares remain separate.','Alle bisherigen und zukünftigen Bücher und Hörbücher. Einzelfreigaben gelten unabhängig davon.'),shared)
   for(const name of lib.users){
    const box=field(name,'checkbox',shared);box.checked=lib.readers.includes(name)
    box.onchange=run(async()=>{
@@ -97,10 +103,10 @@ async function upload(files,book=''){
  for(const file of files){
   if(!/\.(mp3|m4[ab]|aac|flac|wav|ogg|opus|pdf|epub|txt|fb2|cbz)$/i.test(file.name)){if(files.length===1)throw Error(t('Unsupported file','Datei nicht unterstützt'));continue}
   const folder=file.webkitRelativePath?.split('/').slice(0,-1).join('/')||''
-  const {id,offset}=await api('upload',{name:file.name,size:file.size,modified:file.lastModified,folder,book})
+  const {id,offset,chunk}=await api('upload',{seconds:await window.r2Portal?.duration(file),name:file.name,size:file.size,modified:file.lastModified,folder,book})
   let pos=offset
   do{
-   const block=file.slice(pos,pos+4*1024*1024)
+   const block=file.slice(pos,pos+(chunk||4*1024*1024))
    say(file.name+' · '+Math.floor(pos/file.size*100)+'%')
    const res=await api('upload/'+id+'?offset='+pos,block)
    if(res.duplicate)duplicates++
@@ -212,6 +218,10 @@ async function openBook(b){
  }else{
   const path='/api/file/'+b.files[0].id
   if(b.files[0].name.toLowerCase().endsWith('.pdf'))link(t('Original PDF','Original-PDF'),path)
+  if(window.r2Portal&&/\.pdf$/i.test(b.files[0].name)){
+   link(t('Offline download','Offline-Download'),path+'?download=1');return
+  }
+  let pages
   let n=d.page||0,total=1
   const prefs=d.style=d.style||{size:18,font:'serif',line:1.7,tone:0}
   const text=el('div');text.id='reader'
@@ -230,7 +240,8 @@ async function openBook(b){
   toc.onchange=run(()=>read(+toc.value))
   async function read(i){
    if(i<0)return
-   const data=await api('file/'+b.files[0].id+'?page='+i)
+   if(window.r2Portal&&!pages)pages=await window.r2Portal.bookPages(b.files[0])
+   const data=pages?pages(i):await api('file/'+b.files[0].id+'?page='+i)
    total=data.count;n=i;d.page=i;text.textContent=data.text||''
    if(data.image)el('img','',text).src='data:image/jpeg;base64,'+data.image
    if(!toc.options.length)for(let k=0;k<total;k++)toc.add(new Option(String(k+1),k))
@@ -243,7 +254,7 @@ async function openBook(b){
   text.ontouchend=e=>{const dx=e.changedTouches[0].clientX-start;if(Math.abs(dx)>65)run(()=>jump(n-Math.sign(dx)))()}
   let delay;text.onscroll=()=>{d.offset=text.scrollTop;clearTimeout(delay);delay=setTimeout(save,700)}
   btn(t('Bookmark','Lesezeichen'),()=>{d.marks.push({page:n,label:String(n+1)});markList(m=>jump(m.page));save()})
-  markList(m=>jump(m.page));await read(n)
+  markList(m=>jump(m.page));try{await read(n)}catch(e){say(e.message)}
  }
  const downloads=el('details');el('summary',t('Offline downloads','Offline-Downloads'),downloads)
  for(const f of b.files)link(f.name,'/api/file/'+f.id+'?download=1',downloads)
