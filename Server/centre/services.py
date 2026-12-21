@@ -7,7 +7,6 @@ from langdetect import detect,DetectorFactory
 DetectorFactory.seed=0
 providers={
  'youtube':('https://accounts.google.com/o/oauth2/v2/auth','https://oauth2.googleapis.com/token','https://www.googleapis.com/auth/youtube.readonly','https://www.googleapis.com/youtube/v3/'),
- 'spotify':('https://accounts.spotify.com/authorize','https://accounts.spotify.com/api/token','user-read-private user-library-read playlist-read-private user-read-playback-state user-modify-playback-state user-follow-read','https://api.spotify.com/v1/')
 }
 def install(app,db):
     def config(s):
@@ -34,7 +33,6 @@ def install(app,db):
         nonce=secrets.token_urlsafe(32);session['challenge']=[s,nonce]
         params=dict(response_type='code',client_id=key,redirect_uri=url,scope=providers[s][2],state=nonce)
         if s=='youtube':params.update(access_type='offline',prompt='consent')
-        else:params['show_dialog']='true'
         return jsonify(url=providers[s][0]+'?'+urlencode(params))
     @app.get('/oauth/<s>/callback')
     def callback(s):
@@ -70,26 +68,7 @@ def install(app,db):
                 if isinstance(ident,str):ident={'playlistId' if op=='playlists' else 'videoId':ident}
                 results.append(dict(title=v['title'],description=v.get('description',''),image=v.get('thumbnails',{}).get('default',{}).get('url'),id=ident))
             return jsonify(results)
-        if op in ('play','pause','next','previous'):
-            body=None;uri=data.get('uri','')
-            if uri and op=='play':
-                if not re.fullmatch('spotify:(track|episode|album|playlist|artist):[A-Za-z0-9]+',uri):abort(400)
-                body={'uris':[uri]} if uri.split(':')[1] in ('track','episode') else {'context_uri':uri}
-            call('me/player/'+op,method='PUT' if op in ('play','pause') else 'POST',body=body)
-            return jsonify([])
-        if op in ('track','album','artist','show','episode','playlist'):
-            xs=call('search',dict(q=q,type=op,limit=10))[op+'s']['items']
-        elif op in ('tracks','albums','shows','playlists'):xs=call('me/'+op,dict(limit=20))['items']
-        elif op=='artists':xs=call('me/following',dict(type='artist'))['artists']['items']
-        else:abort(400)
-        result=[]
-        for row in xs:
-            if not row:continue
-            v=row.get(op[:-1],row) if op.endswith('s') else row
-            if not v:continue
-            images=v.get('images') or v.get('album',{}).get('images') or [{}]
-            result.append(dict(title=v['name'],uri=v.get('uri'),image=images[-1].get('url'),description=', '.join(a['name'] for a in v.get('artists',[])) or v.get('publisher',''),url=v.get('external_urls',{}).get('spotify')))
-        return jsonify(result)
+        abort(400)
     @app.post('/metadata')
     def metadata():
         if request.headers.get('Origin') not in ('null','file://'):abort(403)

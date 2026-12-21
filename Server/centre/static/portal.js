@@ -2,7 +2,7 @@
 const $=q=>document.querySelector(q),area=location.pathname.slice(1),query=new URLSearchParams(location.search)
 if(query.has('lang'))localStorage.setItem('look',query.toString())
 const look=new URLSearchParams(localStorage.getItem('look')||''),de=look.get('lang')==='de',t=(en,d)=>de?d:en
-const headings={audio:t('Audiobooks','Hörbücher'),books:'E-Books',spotify:'Spotify',youtube:'YouTube'}
+const headings={audio:t('Audiobooks','Hörbücher'),books:'E-Books',youtube:'YouTube'}
 document.documentElement.lang=de?'de':'en-GB'
 $('h1').textContent=headings[area]
 const base=look.get('base')||'#0a1a31',light=parseInt(base.slice(1,3),16)>210
@@ -32,7 +32,7 @@ function link(title,url,parent=main){
 async function api(path,body){
  const r=await fetch('/api/'+path,body===undefined?{}:{method:'POST',headers:{'X-MancStream':'1','Content-Type':body instanceof Blob?'application/octet-stream':'application/json'},body:body instanceof Blob?body:JSON.stringify(body),keepalive:!!path.startsWith('progress/')})
  if(!r.ok){
-  const msg={401:t('Please sign in','Bitte anmelden'),403:t('Access denied. Check permissions or Premium.','Zugriff verweigert. Rechte oder Premium prüfen.'),404:t('Not available. For Spotify start a device first.','Nicht verfügbar. Bei Spotify zuerst ein Gerät aktivieren.'),409:t('Select the same files again to resume.','Zum Fortsetzen dieselben Dateien erneut auswählen.'),415:t('Unsupported format or size','Format oder Größe nicht unterstützt'),422:t('Cannot read this file','Datei nicht lesbar'),429:t('Too many requests','Zu viele Anfragen'),503:t('Developer configuration missing','Entwicklerkonfiguration fehlt')}
+  const msg={401:t('Please sign in','Bitte anmelden'),403:t('Access denied. Check permissions or Premium.','Zugriff verweigert. Rechte oder Premium prüfen.'),404:t('Not available.','Nicht verfügbar.'),409:t('Select the same files again to resume.','Zum Fortsetzen dieselben Dateien erneut auswählen.'),415:t('Unsupported format or size','Format oder Größe nicht unterstützt'),422:t('Cannot read this file','Datei nicht lesbar'),429:t('Too many requests','Zu viele Anfragen'),503:t('Developer configuration missing','Entwicklerkonfiguration fehlt')}
   throw Object.assign(new Error(msg[r.status]||'HTTP '+r.status),{code:r.status})
  }
  return r.json()
@@ -115,7 +115,7 @@ function login(){
 }
 async function load(){
  stop();stop=()=>{};main.replaceChildren()
- if(window.r2Portal&&['youtube','spotify'].includes(area)){
+ if(window.r2Portal&&area==='youtube'){
   const status=await api('account/'+area)
   if(!status.enabled){say(t('Provider credentials are missing','Entwicklerzugang fehlt'));return}
   if(!status.linked){
@@ -125,15 +125,16 @@ async function load(){
   return service()
  }
  try{lib=await api('library')}catch(e){if(e.code===401)return login();throw e}
- if(lib.guest&&['spotify','youtube'].includes(area))return login()
+ if(lib.guest&&area==='youtube')return login()
  $('#account').textContent=lib.guest?'':lib.name+' '
  if(lib.guest)btn(t('Owner sign-in','Inhaber-Anmeldung'),login,$('#account'))
  else
  btn(t('Log out','Abmelden'),async()=>{stop();await api('logout',{});location.reload()},$('#account'))
- if(['youtube','spotify'].includes(area))return service()
+ if(area==='youtube')return service()
  if(lib.owner){
   if(inAudioApp)audioImport(main)
   if(inBookApp)bookImport()
+  if(area==='books'&&window.r2Portal)discoverBooks(el('section'))
   const shared=el('details')
   el('summary',t('Library access','Bibliothekszugang'),shared)
   if(lib.address){
@@ -343,15 +344,13 @@ async function openBook(b){
  for(const f of b.files)link(f.name,'/api/file/'+f.id+'?download=1',downloads)
 }
 function service(){
- const yt=area==='youtube'
  if(!window.r2Portal)btn(t('Connect','Verbinden'),async()=>location.assign((await api('connect/'+area,{})).url))
  btn(t('Disconnect','Konto trennen'),async()=>{await api('disconnect/'+area,{});await load()})
  const q=field(t('Search','Suche'),'search')
- const type=select(yt?[['video','Videos'],['channel',t('Channels','Kanäle')],['playlist','Playlists']]:[['track','Songs'],['album',t('Albums','Alben')],['artist',t('Artists','Künstler')],['show','Podcasts'],['episode',t('Episodes','Folgen')],['playlist','Playlists']],()=>{})
+ const type=select([['video','Videos'],['channel',t('Channels','Kanäle')],['playlist','Playlists']],()=>{})
  const call=(op,uri)=>api('service/'+area,{op,uri,q:q.value})
  btn(t('Search','Suchen'),()=>show(type.value))
- for(const [op,label] of Object.entries(yt?{subscriptions:t('Subscriptions','Abos'),likes:t('Liked videos','Lieblingsvideos'),playlists:'Playlists'}:{tracks:'Songs',albums:t('Albums','Alben'),artists:t('Artists','Künstler'),shows:'Podcasts',playlists:'Playlists'}))btn(label,()=>show(op))
- if(!yt)for(const [op,label] of Object.entries({previous:t('Previous','Zurück'),play:'Play',pause:'Pause',next:t('Next','Weiter')}))btn(label,()=>call(op))
+ for(const [op,label] of Object.entries({subscriptions:t('Subscriptions','Abos'),likes:t('Liked videos','Lieblingsvideos'),playlists:'Playlists'}))btn(label,()=>show(op))
  const player=el('div'),results=el('div')
  async function show(op){
   results.replaceChildren()
@@ -362,7 +361,7 @@ function service(){
    if(r.image){const img=el('img','',card);img.loading='lazy';img.src=r.image}
    const d=el('div','',card)
    el('strong',r.title,d);el('p',r.description,d)
-   if(yt){
+   {
     const {channelId,videoId,playlistId}=r.id
     if(channelId)link('YouTube','https://www.youtube.com/channel/'+encodeURIComponent(channelId),d)
     else if(videoId||playlistId)btn('Play',()=>{
@@ -372,9 +371,6 @@ function service(){
      frame.src='https://www.youtube-nocookie.com/embed/'+(videoId?encodeURIComponent(videoId):'videoseries?list='+encodeURIComponent(playlistId))
      player.scrollIntoView()
     },d)
-   }else{
-    if(r.url)link('Spotify',r.url,d)
-    if(/^spotify:(track|episode|playlist|album|artist):/.test(r.uri))btn('Play',()=>call('play',r.uri),d)
    }
   }
  }
@@ -387,3 +383,43 @@ run(async()=>{
  }
  await load()
 })()
+
+
+async function discoverBooks(panel){
+ const found=[]
+ try{
+  let cursor=''
+  do{
+   if(!panel.isConnected)return
+   const r=await api('objects?cursor='+encodeURIComponent(cursor))
+   found.push(...r.files)
+   cursor=r.cursor
+  }while(cursor)
+ }catch{
+  el('p',t('Unable to check Cloudflare files.','Cloudflare-Dateien konnten nicht geprüft werden.'),panel)
+  btn(t('Try again','Erneut versuchen'),()=>{panel.replaceChildren();return discoverBooks(panel)},panel)
+  return
+ }
+ if(!found.length||!panel.isConnected)return
+ el('h2',t('Found in Cloudflare','In Cloudflare gefunden')+' · '+found.length,panel)
+ el('p',t('Selected books will be shared with everyone who has your library address. Originals remain in R2.','Alle mit deiner Bibliotheksadresse können die ausgewählten Bücher lesen. Die Originale bleiben in R2.'),panel)
+ const details=el('details','',panel)
+ el('summary',t('Review selection','Auswahl prüfen'),details)
+ const choices=found.map(file=>{
+  const box=field(file.key,'checkbox',details)
+  box.checked=true
+  return {file,box}
+ })
+ const add=btn(t('Add selected books','Auswahl übernehmen'),async()=>{
+  const files=choices.filter(x=>x.box.checked).map(x=>x.file)
+  if(!files.length)return
+  add.disabled=true
+  try{
+   for(let i=0;i<files.length;i+=20){
+    say(i+' / '+files.length)
+    await api('objects',{files:files.slice(i,i+20)})
+   }
+   sort='added';term='';say(t('Books added','Bücher übernommen'));await load()
+  }finally{add.disabled=false}
+ },panel)
+}

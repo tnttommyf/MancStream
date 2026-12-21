@@ -73,7 +73,7 @@ def headers(r):
     return r
 @app.get('/<area>')
 def shell(area):
-    if area not in ['audio','books','youtube','spotify']:abort(404)
+    if area not in ['audio','books','youtube']:abort(404)
     return app.send_static_file('index.html')
 @app.post('/api/login')
 def login():

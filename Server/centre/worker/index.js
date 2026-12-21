@@ -47,14 +47,15 @@ async function route(req,env){
   }
  }
  if(path==='/')return Response.redirect(u.origin+'/books?lang=de',302)
- const link=path.match(/^[/](providers|api[/]account|api[/]connect|api[/]disconnect|api[/]service|oauth)[/](youtube|spotify)([/]callback)?$/)
+ const link=path.match(/^[/](providers|api[/]account|api[/]connect|api[/]disconnect|api[/]service|oauth)[/](youtube)([/]callback)?$/)
  if(link){
   check((link[1]==='oauth')===!!link[3],404)
   const action=link[3]?'callback':link[1].split('/').pop()
   check(post===['connect','disconnect','service'].includes(action),405)
   return provider(req,env,u,action,link[2])
  }
- if(['/audio','/books','/spotify','/youtube'].includes(path))return page(html,'text/html')
+ if(/^[/]api[/](account|connect|disconnect|service)[/]/.test(path))check(false,404)
+ if(['/audio','/books','/youtube'].includes(path))return page(html,'text/html')
  if(path==='/static/portal.css')return page(css,'text/css')
  if(path==='/static/portal.js')return page(portal,'text/javascript')
  check(path.startsWith('/api/'),404)
@@ -88,10 +89,20 @@ async function route(req,env){
  if(post&&op!=='progress')check(owner,403)
  if(post&&op==='upload')return upload(req,bucket,bid,u)
  const books=await read(bucket,'v1/catalog',[])
+ if(op==='objects'){
+  check(owner,403)
+  if(post)return registerObjects(req,bucket)
+  const cursor=u.searchParams.get('cursor')||undefined
+  const listing=await bucket.list({cursor,limit:500})
+  const known=new Set(books.flatMap(b=>b.files.map(f=>f.source)))
+  const files=listing.objects.filter(o=>eligible(o.key)&&o.size&&!known.has(o.key))
+    .map(o=>({key:o.key,etag:o.etag}))
+  return json({files,cursor:listing.truncated?listing.cursor:null})
+ }
  if(!post&&op==='library'){
   const progress=await read(bucket,'v1/progress/'+who,{})
   return json({owner,guest:!owner,name:owner?'owner':'',users:[],readers:[],address:owner?u.origin+'#'+await sign('library-read-v1'):undefined,
-    books:books.map(b=>({...b,data:{},grants:[],...progress[b.id]}))})
+    books:books.map(b=>({...b,files:b.files.map(({source,etag,...f})=>f),data:{},grants:[],...progress[b.id]}))})
  }
  if(!post&&op==='file'){
   const file=books.flatMap(b=>b.files).find(f=>f.id===bid)
@@ -137,7 +148,7 @@ async function route(req,env){
    const idx=list.findIndex(x=>x.id===bid);check(idx>=0,404)
    return list.splice(idx,1)[0]
   })
-  const keys=['v1/covers/'+bid,...removed.files.map(f=>'v1/media/'+f.id)]
+  const keys=['v1/covers/'+bid,...removed.files.filter(f=>!f.source).map(f=>'v1/media/'+f.id)]
   while(keys.length)await bucket.delete(keys.splice(0,500))
   return json(true)
  }
@@ -221,8 +232,9 @@ async function serve(req,bucket,file,u){
   headers.set('Content-Range','bytes '+start+'-'+end+'/'+size)
   headers.set('Content-Length',String(range.length))
  }
- const obj=req.method==='HEAD'?null:await bucket.get('v1/media/'+file.id,range?{range}:{})
+ const obj=req.method==='HEAD'?null:await bucket.get(file.source||'v1/media/'+file.id,{...(range?{range}:{}),...(file.source?{onlyIf:{etagMatches:file.etag}}:{})})
  check(req.method==='HEAD'||obj,404)
+ if(obj)check(obj.body,409)
  return new Response(obj?.body||null,{status:range?206:200,headers})
 }
 export default {
@@ -235,7 +247,7 @@ export default {
   out.headers.set('Referrer-Policy','no-referrer')
   out.headers.set('X-Content-Type-Options','nosniff')
   out.headers.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'")
-  if(['/youtube','/spotify'].includes(new URL(req.url).pathname)){
+  if(['/youtube'].includes(new URL(req.url).pathname)){
    out.headers.set('Referrer-Policy','strict-origin')
    out.headers.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; img-src 'self' https:; object-src 'none'; base-uri 'none'")
   }
@@ -245,7 +257,6 @@ export default {
 
 // Provider cookies cannot authenticate to the library or to another provider.
 async function provider(req,env,u,op,name){
- const yt=name==='youtube'
  const prefix=name.toUpperCase()
  const client=env[prefix+'_ID'],secret=env[prefix+'_SECRET']
  const enabled=Boolean(client&&secret&&env.OWNER_SECRET?.length>=24)
@@ -257,9 +268,9 @@ async function provider(req,env,u,op,name){
  if(!enabled&&op==='account')return json({enabled})
  check(enabled,503)
  const redirect_uri=u.origin+'/oauth/'+name+'/callback'
- const authorize=yt?'https://accounts.google.com/o/oauth2/v2/auth':'https://accounts.spotify.com/authorize'
- const tokenUrl=yt?'https://oauth2.googleapis.com/token':'https://accounts.spotify.com/api/token'
- const base=yt?'https://www.googleapis.com/youtube/v3/':'https://api.spotify.com/v1/'
+ const authorize='https://accounts.google.com/o/oauth2/v2/auth'
+ const tokenUrl='https://oauth2.googleapis.com/token'
+ const base='https://www.googleapis.com/youtube/v3/'
  const cookieName='__Host-ms-'+name
  const key=await crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',bytes('oauth/'+name+'/'+env.OWNER_SECRET)),{name:'AES-GCM'},false,['encrypt','decrypt'])
  async function store(r,data){
@@ -282,17 +293,15 @@ async function provider(req,env,u,op,name){
  if(op==='disconnect')return store(json(true),null)
  if(op==='connect'){
   const state=id(),verifier=id()+id()
-  const scope=yt?'https://www.googleapis.com/auth/youtube.readonly':'user-library-read playlist-read-private user-follow-read user-modify-playback-state user-read-playback-state'
+  const scope='https://www.googleapis.com/auth/youtube.readonly'
   const challenge=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes(verifier))))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
   const params=new URLSearchParams({response_type:'code',client_id:client,redirect_uri,scope,state,code_challenge:challenge,code_challenge_method:'S256'})
-  if(yt){params.set('access_type','offline');params.set('prompt','consent')}
-  else params.set('show_dialog','true')
+  {params.set('access_type','offline');params.set('prompt','consent')}
   return store(json({url:authorize+'?'+params}),{state,verifier,until:Date.now()+600000})
  }
  async function exchange(params){
   const headers={'Content-Type':'application/x-www-form-urlencoded'}
-  if(yt)params.client_secret=secret
-  else headers.Authorization='Basic '+btoa(client+':'+secret)
+  params.client_secret=secret
   params.client_id=client
   const r=await fetch(tokenUrl,{method:'POST',headers,body:new URLSearchParams(params),redirect:'error'})
   check(r.ok,401)
@@ -322,7 +331,7 @@ async function provider(req,env,u,op,name){
   return r.status===204?{}:r.json()
  }
  let rows=[]
- if(yt){
+ {
   const opts={part:'snippet',maxResults:20}
   let data
   if(['subscriptions','playlists'].includes(action))data=await call(action,{...opts,mine:'true'})
@@ -333,24 +342,41 @@ async function provider(req,env,u,op,name){
    const ref=s.resourceId|| (typeof x.id==='object'?x.id:{[action==='playlists'?'playlistId':'videoId']:x.id})
    return {id:ref,title:s.title,description:s.description,image:s.thumbnails?.medium?.url}
   })
- }else if(['play','pause','next','previous'].includes(action)){
-  let payload
-  if(action==='play'&&body.uri){
-   check(/^spotify:(track|episode|album|playlist|artist):[A-Za-z0-9]+$/.test(body.uri))
-   payload=/^spotify:(track|episode):/.test(body.uri)?{uris:[body.uri]}:{context_uri:body.uri}
-  }
-  await call('me/player/'+action,{},['play','pause'].includes(action)?'PUT':'POST',payload)
- }else{
-  let data
-  if(['track','episode','album','artist','show','playlist'].includes(action)){
-   check(q)
-   data=(await call('search',{q,type:action,limit:10}))[action+'s'].items
-  }else if(action==='artists')data=(await call('me/following',{type:'artist'})).artists.items
-  else{check(['tracks','albums','shows','playlists'].includes(action));data=(await call('me/'+action,{limit:20})).items}
-  rows=data.filter(Boolean).map(r=>r[action.slice(0,-1)]||r).filter(x=>x.name).map(x=>({
-   title:x.name,uri:x.uri,url:x.external_urls?.spotify,image:(x.images||x.album?.images)?.[0]?.url,
-   description:x.artists?.map(a=>a.name).join(', ')||x.publisher||x.description||''
-  }))
  }
  return renewed?store(json(rows),session):json(rows)
+}
+
+// Raw bucket objects stay private until the owner selects them for the catalogue.
+function eligible(key){
+ return typeof key==='string'&&!key.startsWith('v1/')&&!key.split('/').some(x=>x.startsWith('.')||x==='__MACOSX')&&
+   /[.](epub|pdf|txt|fb2|cbz)$/i.test(key)
+}
+async function registerObjects(req,bucket){
+ const {files}=await req.json()
+ check(Array.isArray(files)&&files.length>0&&files.length<=20)
+ const entries=[]
+ for(let i=0;i<files.length;i+=4){
+  const batch=files.slice(i,i+4)
+  check(batch.every(f=>eligible(f?.key)))
+  const objects=await Promise.all(batch.map(f=>bucket.head(f.key)))
+  for(const [j,obj] of objects.entries()){
+   check(obj?.size&&obj.etag===batch[j].etag,409)
+   const name=obj.key.split('/').pop()
+   entries.push({id:id(),kind:'books',added:Date.now(),details:{title:name.replace(/[.][^.]+$/,'')},
+    files:[{id:id(),name,size:obj.size,seconds:0,source:obj.key,etag:obj.etag}]})
+  }
+ }
+ const added=await update(bucket,books=>{
+  const known=new Set(books.flatMap(b=>b.files.map(f=>f.source)))
+  const fresh=[]
+  for(const entry of entries){
+   const key=entry.files[0].source
+   if(known.has(key))continue
+   known.add(key)
+   fresh.push(entry)
+  }
+  books.unshift(...fresh)
+  return fresh.length
+ })
+ return json({added})
 }
