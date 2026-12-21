@@ -19,6 +19,22 @@ public class XtreamTest {
         assertEquals("http://127.0.0.1:8080/logos/news.png",items.getJSONObject(0).getString("logo"));
         assertEquals("get_vod_categories",items.getJSONObject(1).getString("group"));
         assertTrue(urls.get("xc-movie-1").endsWith("/1.mkv"));
+        String[] vod=client.vod("xc-movie-1");
+        assertTrue(vod[0].endsWith("/movie/a%2Bb%20%26/p%3F%2F%2B%23/1.mp4"));
+        assertTrue(vod[1].endsWith("/poster.jpg"));
+        javax.crypto.KeyGenerator generator=javax.crypto.KeyGenerator.getInstance("AES");
+        javax.crypto.SecretKey key=generator.generateKey();
+        java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+        CatalogFile.write(bytes,key,source,client.account,"get_series:dns",items,urls);
+        byte[] snapshot=bytes.toByteArray();
+        CatalogFile restored=CatalogFile.read(new java.io.ByteArrayInputStream(snapshot),key,source);
+        assertEquals(12002,restored.rows.length());
+        assertEquals(urls,restored.urls);
+        assertEquals("get_series:dns",restored.warning);
+        snapshot[50]^=1;
+        try{CatalogFile.read(new java.io.ByteArrayInputStream(snapshot),key,source);fail("Expected damaged cache rejection");}
+        catch(javax.crypto.AEADBadTagException expected){}
+        assertEquals("dns",Xtream.reason(new java.io.IOException(new java.net.UnknownHostException())));
         JSONObject series=items.getJSONObject(12001);
         assertEquals("get_series_categories",series.getString("group"));
         assertEquals("Example S2E3 Pilot",client.episodes(series,urls).getJSONObject(0).getString("name"));

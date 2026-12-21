@@ -24,6 +24,27 @@ import androidx.media3.ui.*;
 
 public class MainActivity extends androidx.fragment.app.FragmentActivity {
     WebView web;
+    boolean destroyed;
+    final okhttp3.OkHttpClient transport=new okhttp3.OkHttpClient.Builder()
+        .connectTimeout(8,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
+        .followRedirects(true).followSslRedirects(true)
+        .addNetworkInterceptor(chain->{
+            if(chain.call().request().isHttps()&&!chain.request().isHttps())throw new javax.net.ssl.SSLException("HTTPS downgrade");
+            return chain.proceed(chain.request());
+        }).build();
+    private ExoPlayer createPlayer(boolean preview){
+        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory http=
+            new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(transport).setUserAgent("MancStream/2.2.2 (Android)");
+        androidx.media3.exoplayer.source.DefaultMediaSourceFactory media=
+            new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(http);
+        media.setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1));
+        androidx.media3.exoplayer.DefaultRenderersFactory renderers=new androidx.media3.exoplayer.DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true);
+        androidx.media3.exoplayer.DefaultLoadControl buffering=new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(5000,preview?10000:30000,1000,2500)
+            .setTargetBufferBytes((preview?8:32)*1024*1024).build();
+        return new ExoPlayer.Builder(this,renderers).setMediaSourceFactory(media).setLoadControl(buffering).build();
+    }
     FrameLayout root;
     SharedPreferences prefs;
     JSONObject sources;
@@ -104,6 +125,16 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.setWebViewClient(new WebViewClient(){
+            @Override public void onPageFinished(WebView view,String url){
+                if(!"file:///android_asset/index.html".equals(url))return;
+                try(InputStream input=getAssets().open("android-library.js")){js(new String(limited(input),"UTF-8"));}
+                catch(IOException ignored){}
+            }
+            @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){
+                root.removeView(view);view.destroy();destroyed=true;
+                if(!isFinishing())recreate();
+                return true;
+            }
             public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
         });
         web.addJavascriptInterface(new Object(){
@@ -115,10 +146,11 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         },"Native");
         web.loadUrl("file:///android_asset/index.html");
     }
-    void js(String s){web.evaluateJavascript(s,null);}
+    void js(String s){if(!destroyed&&!isFinishing())web.evaluateJavascript(s,null);}
     final Map<String,JSONObject> byId=new HashMap<>();
     void publish(boolean loading,boolean error){publish(loading,error,"",items);}
     void publish(boolean loading,boolean error,String parent,JSONArray payload){
+        if(destroyed)return;
         if(!loading&&!error){
             byId.clear();
             for(int i=0;i<items.length();i++){
@@ -145,7 +177,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         }catch(Exception ignored){js("window.batchFailure()");}
     }
     void deliver(int ticket,int offset,JSONArray payload){
-        if(ticket!=delivery)return;
+        if(destroyed||ticket!=delivery)return;
         if(offset>=payload.length()){js("window.endBatch()");return;}
         JSONArray batch=new JSONArray();
         int end=Math.min(offset+250,payload.length());
@@ -164,10 +196,21 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             runOnUiThread(()->js("window.connectionResult("+JSONObject.quote(id)+","+JSONObject.quote(status)+")"));
         });
     }
-    final ExecutorService artwork=Executors.newSingleThreadExecutor();
+    final ExecutorService artwork=new ThreadPoolExecutor(3,3,10,TimeUnit.SECONDS,new ArrayBlockingQueue<>(64),new ThreadPoolExecutor.DiscardOldestPolicy());
     void artwork(JSONObject request)throws Exception{
         String title=request.getString("title"),key=request.getString("value");
         if(title.length()>160)return;
+        JSONObject source=sources.optJSONObject(selected);
+        String id=key.substring(key.indexOf('|')+1);
+        if(source!=null&&"provider".equals(source.optString("kind"))&&id.matches("xc-movie-[0-9]+")){
+            artwork.execute(()->{
+                String poster="";
+                try{poster=new Xtream(source).vod(id)[1];}catch(Exception ignored){}
+                String safe=JSONObject.quote(poster);
+                runOnUiThread(()->js("window.androidPoster?.("+JSONObject.quote(key)+","+safe+")"));
+            });
+            return;
+        }
         String endpoint="https://itunes.apple.com/search?term="+android.net.Uri.encode(title)
             +"&country="+(request.optBoolean("de")?"DE":"GB")+"&entity="+(request.optBoolean("series")?"tvSeason":"movie")+"&limit=10";
         artwork.execute(()->{
@@ -335,7 +378,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         JSONObject next=new JSONObject(sources.toString()).put(id,o);
         seal(file("vault"),next.toString().getBytes("UTF-8"));
         sources=next;
-        items=new JSONArray();streams.clear();
+        if(old==null||!old.toString().equals(o.toString())){items=new JSONArray();streams.clear();}
         open(id,true);
     }
     void saveVault()throws Exception{seal(file("vault"),sources.toString().getBytes("UTF-8"));}
@@ -387,6 +430,16 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 File saved=file("catalog-"+id);
                 if(!refresh){
                     if(!saved.exists())throw new Xtream.Failure("manual");
+                    try(InputStream input=new android.util.AtomicFile(saved).openRead()){
+                        CatalogFile cached=CatalogFile.read(input,key(),source);
+                        if(cached!=null){
+                            if(provider)restoreEpisodes(source,cached.rows,cached.urls);
+                            runOnUiThread(()->{if(token==generation){
+                                accountData=cached.account;warning=cached.warning;items=cached.rows;streams=cached.urls;publish(false,false);
+                            }});
+                            return;
+                        }
+                    }
                     JSONObject data=new JSONObject(new String(read(saved),"UTF-8"));
                     if(!data.getString("source").equals(source.toString()))throw new Xtream.Failure("manual");
                     JSONArray rows=data.getJSONArray("items");
@@ -406,9 +459,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 if(list.length()==0)throw new Xtream.Failure("empty");
                 if(token!=generation)return;
                 if(provider&&!client.warning.isEmpty()&&saved.exists())throw new Xtream.Failure(client.warning);
-                JSONObject data=new JSONObject().put("source",source.toString()).put("items",list)
-                    .put("urls",new JSONObject(urls)).put("account",provider?client.account:new JSONObject());
-                seal(saved,data.toString().getBytes("UTF-8"));
+                android.util.AtomicFile target=new android.util.AtomicFile(saved);
+                FileOutputStream output=target.startWrite();
+                try{
+                    CatalogFile.write(output,key(),source,provider?client.account:new JSONObject(),provider?client.warning:"",list,urls);
+                    if(token!=generation)throw new CancellationException();
+                    target.finishWrite(output);
+                }catch(Exception e){target.failWrite(output);throw e;}
                 if(provider)restoreEpisodes(source,list,urls);
                 runOnUiThread(()->{
                     if(token!=generation)return;
@@ -497,7 +554,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         for(int i=0;i<count;i++){
             String id=ids.getString(i);
             if(!streams.containsKey(id))continue;
-            ExoPlayer video=new ExoPlayer.Builder(this).build();
+            ExoPlayer video=createPlayer(true);
             previews.add(video);
             PlayerView cell=new PlayerView(this);
             cell.setUseController(false);
@@ -647,9 +704,19 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
                 c.setConnectTimeout(2500);c.setReadTimeout(2500);
                 try(InputStream in=c.getInputStream()){
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    byte[] buf=new byte[8192];
+                    for(int n;(n=in.read(buf))!=-1;){
+                        if(bytes.size()+n>2097152)return;
+                        bytes.write(buf,0,n);
+                    }
+                    byte[] data=bytes.toByteArray();
                     android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
-                    options.inSampleSize=4;
-                    android.graphics.Bitmap image=android.graphics.BitmapFactory.decodeStream(in,null,options);
+                    options.inJustDecodeBounds=true;
+                    android.graphics.BitmapFactory.decodeByteArray(data,0,data.length,options);
+                    options.inJustDecodeBounds=false;options.inSampleSize=1;
+                    while(Math.max(options.outWidth,options.outHeight)/options.inSampleSize>192)options.inSampleSize*=2;
+                    android.graphics.Bitmap image=android.graphics.BitmapFactory.decodeByteArray(data,0,data.length,options);
                     if(image!=null){logos.put(address,image);runOnUiThread(()->{if(address.equals(icon.getTag()))icon.setImageBitmap(image);});}
                 }finally{c.disconnect();}
             }catch(IOException ignored){}
@@ -684,7 +751,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(id.equals(current)||!streams.containsKey(id))return;
         report(false);
         mediaGeneration++;
-        attempts=0;
+        attempts=0;alternateTried=false;bufferingAt=0;
         player.stop();
         player.clearMediaItems();
         current=id;
@@ -711,20 +778,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 if(!programme.isEmpty())stationName.setText(name+"\n"+programme);
             }catch(Exception ignored){}
         });
-        String logo=station.optString("logo");
-        if(logo.startsWith("https://")||logo.startsWith("http://"))artwork.execute(()->{
-            if(mediaGeneration!=generation)return;
-            try{
-                HttpURLConnection c=(HttpURLConnection)new URL(logo).openConnection();
-                c.setConnectTimeout(2500);c.setReadTimeout(2500);
-                try(InputStream input=c.getInputStream()){
-                    android.graphics.BitmapFactory.Options options=new android.graphics.BitmapFactory.Options();
-                    options.inSampleSize=2;
-                    android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeStream(input,null,options);
-                    runOnUiThread(()->{if(mediaGeneration==generation)stationLogo.setImageBitmap(bitmap);});
-                }finally{c.disconnect();}
-            }catch(Exception ignored){}
-        });
+        loadStationIcon(stationLogo,station.optString("logo"));
         handler.postDelayed(()->{if(mediaGeneration==generation)stationNotice.setVisibility(View.GONE);},3200);
     }
     private void toggleStations(){
@@ -840,9 +894,50 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         video.addView(libraryPanel);
         announceStation();
     }
+    boolean alternateTried;
+    long bufferingAt;
     private void recover(PlaybackException error,boolean de){
         if(player==null)return;
-        if(++attempts<=3){
+        String network=error==null?"network":Xtream.reason(error);
+        int status=0;
+        for(Throwable e=error;e!=null;e=e.getCause()){
+            if(e instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+                status=((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)e).responseCode;
+            if(e instanceof androidx.media3.datasource.HttpDataSource.CleartextNotPermittedException)network="cleartext";
+        }
+        boolean permanent=status==401||status==403||status==404||"cleartext".equals(network)||"tls".equals(network);
+        JSONObject provider=sources.optJSONObject(selected);
+        if(!alternateTried&&provider!=null&&"provider".equals(provider.optString("kind"))&&
+           status!=401&&status!=403&&(network.equals("network")||network.equals("dns"))&&current.startsWith("xc-")){
+            alternateTried=true;
+            String id=current,old=streams.get(id);
+            JSONObject row=byId.get(id);
+            JSONObject parent=row==null?null:byId.get(row.optJSONObject("meta").optString("parentID"));
+            int ticket=mediaGeneration;
+            long position=player.getCurrentPosition();
+            loadingBox.setVisibility(View.VISIBLE);
+            io.execute(()->{
+                String url=null;
+                try{
+                    Xtream client=new Xtream(provider);
+                    if(id.startsWith("xc-movie-"))url=client.vod(id)[0];
+                    else if(parent!=null){
+                        Map<String,String> refreshed=new HashMap<>();
+                        client.episodes(parent,refreshed);url=refreshed.get(id);
+                    }else if(id.startsWith("xc-live-"))url=client.otherLive(old);
+                }catch(Exception ignored){}
+                String next=url;
+                runOnUiThread(()->{
+                    if(player==null||ticket!=mediaGeneration||destroyed)return;
+                    if(next==null||next.isEmpty()||next.equals(old)){recover(error,de);return;}
+                    player.stop();player.setMediaItem(MediaItem.fromUri(next));
+                    if(position>0&&!id.startsWith("xc-live-"))player.seekTo(position);
+                    player.prepare();player.play();
+                });
+            });
+            return;
+        }
+        if(!permanent&&++attempts<=2){
             int token=mediaGeneration;
             loadingBox.setVisibility(View.VISIBLE);
             loadingText.setText(de?"Verbindung wird wiederhergestellt …":"Reconnecting …");
@@ -860,6 +955,11 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:reason=de?"Anbieter hat den Stream abgelehnt":"Provider rejected the stream";break;
             case PlaybackException.ERROR_CODE_DECODING_FAILED:reason=de?"Videoformat nicht unterstützt":"Unsupported video format";break;
         }
+        if("dns".equals(network))reason=de?"Stream-Host konnte nicht aufgelöst werden (DNS).":"Stream host DNS lookup failed.";
+        else if("cleartext".equals(network))reason=de?"Android blockiert HTTP am Streamziel. HTTPS verwenden.":"Android blocked HTTP at the stream destination. Use HTTPS.";
+        else if("tls".equals(network))reason=de?"Zertifikat oder TLS-Verbindung ungültig.":"TLS or certificate error.";
+        else if(status!=0)reason+=" (HTTP "+status+")";
+        else if(error!=null)reason+=" · "+error.getErrorCodeName();
         Toast.makeText(this,reason,Toast.LENGTH_LONG).show();
         if(stations.isEmpty())stopVideo(false);
         else loadingBox.setVisibility(View.GONE);
@@ -869,7 +969,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         stopVideo(false);
         current=id;
         mediaGeneration++;
-        attempts=0;
+        attempts=0;alternateTried=false;bufferingAt=0;
         prepareStations(id);
         JSONArray stars=opts.optJSONArray("favourites");
         if(stars!=null&&!stations.isEmpty()){
@@ -884,15 +984,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             if(found>=0){stations.clear();stations.addAll(ordered);stationIndex=found;}
         }
         mini=false;
-        try{startForegroundService(new Intent(this,AudioService.class));}catch(IllegalStateException ignored){}
+        try{startForegroundService(new Intent(this,AudioService.class));}catch(IllegalStateException|SecurityException ignored){}
         video=new FrameLayout(this);
         root.addView(video);
         video.setBackgroundColor(0xff000000);
         PlayerView view=new PlayerView(this);
         video.addView(view);
-        androidx.media3.exoplayer.DefaultLoadControl buffering=new androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(50000,50000,1250,5000).build();
-        player=new ExoPlayer.Builder(this).setLoadControl(buffering).build();
+        player=createPlayer(false);
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true);
         view.setPlayer(player);
         gestures(view);
@@ -954,10 +1052,12 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             popup.getMenu().add(de?"Schliessen":"Close").setOnMenuItemClickListener(m->{stopVideo(false);return true;});
             popup.show();
         });
+        final ExoPlayer owner=player;
         player.addListener(new Player.Listener(){
-            @Override public void onIsPlayingChanged(boolean running){measure(running);}
+            @Override public void onIsPlayingChanged(boolean running){if(player==owner)measure(running);}
             public void onPlaybackStateChanged(int state){
-                if(player==null)return;
+                if(player!=owner)return;
+                bufferingAt=state==Player.STATE_BUFFERING?SystemClock.elapsedRealtime():0;
                 loadingBox.setVisibility(state==Player.STATE_BUFFERING?View.VISIBLE:View.GONE);
                 if(state==Player.STATE_READY){
                     loadingText.setText(de?"Stream wird geladen …":"Loading stream …");
@@ -970,7 +1070,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     else recover(null,de);
                 }
             }
-            public void onPlayerError(PlaybackException error){recover(error,de);}
+            public void onPlayerError(PlaybackException error){if(player==owner)recover(error,de);}
         });
         player.setMediaItem(MediaItem.fromUri(streams.get(id)));
         if(seconds>0)player.seekTo(seconds*1000);
@@ -980,6 +1080,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     final Runnable tick=new Runnable(){public void run(){
         if(player==null)return;
         updateTimer();
+        if(bufferingAt>0&&SystemClock.elapsedRealtime()-bufferingAt>30000){
+            bufferingAt=0;player.stop();
+            Toast.makeText(MainActivity.this,"Stream timeout · 30 s",Toast.LENGTH_LONG).show();
+        }
         if(player.getPlaybackState()==Player.STATE_READY)
             js("window.sample("+player.getCurrentPosition()/1000.0+","+player.getPlayWhenReady()+")");
         if(player.isPlaying()&&++ticks%5==0)report(false);
@@ -994,13 +1098,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         mediaGeneration++;stations.clear();displayed.clear();stationPanel=null;stationNotice=null;libraryPanel=null;surface=null;clockButton=null;
         castRequested=false;
         if(booster!=null){booster.release();booster=null;}
-        if(player!=null){stopService(new Intent(this,AudioService.class));report(end);measure(false);player.release();player=null;root.removeView(video);js("window.playbackClosed()");}
+        if(player!=null){stopService(new Intent(this,AudioService.class));report(end);measure(false);ExoPlayer previous=player;player=null;previous.release();root.removeView(video);js("window.playbackClosed()");}
     }
     void pip(){
-        if(player!=null&&getPackageManager().hasSystemFeature("android.software.picture_in_picture"))
-            enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
+        if(!destroyed&&!isFinishing()&&player!=null&&getPackageManager().hasSystemFeature("android.software.picture_in_picture"))
+            try{enterPictureInPictureMode(new PictureInPictureParams.Builder().build());}catch(IllegalStateException|IllegalArgumentException|SecurityException ignored){}
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
     @Override public void onBackPressed(){if(full&&libraryPanel!=null){full=false;layoutPlayer();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
-    @Override protected void onDestroy(){handler.removeCallbacks(sleep);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();artwork.shutdownNow();web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;handler.removeCallbacksAndMessages(null);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();artwork.shutdownNow();transport.dispatcher().cancelAll();transport.connectionPool().evictAll();if(web.getParent()!=null){root.removeView(web);web.destroy();}super.onDestroy();}
 }
