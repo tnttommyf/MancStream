@@ -89,6 +89,7 @@ jobs:
           api-level: 33
           arch: x86_64
           profile: pixel_5
+          disk-size: 3072M
           disable-animations: true
           emulator-boot-timeout: 300
           script: Scripts/android-playback-test.sh
