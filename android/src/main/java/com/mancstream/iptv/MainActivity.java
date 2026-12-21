@@ -1020,7 +1020,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             if(found>=0){stations.clear();stations.addAll(ordered);stationIndex=found;}
         }
         mini=false;
-        try{startForegroundService(new Intent(this,AudioService.class));}catch(IllegalStateException|SecurityException ignored){}
+        // Playback starts in the visible Activity. AudioService promotes itself in onStartCommand.
+        // Avoid a foreground-start deadline racing decoder setup or a rapid stop.
+        try{startService(new Intent(this,AudioService.class));}catch(IllegalStateException|SecurityException ignored){}
         video=new FrameLayout(this);
         root.addView(video);
         video.setBackgroundColor(0xff000000);
