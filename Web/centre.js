@@ -87,6 +87,15 @@ function germanInfo(x){
 
 function openArea(k){
  if(!mediaNames[k])return go('kind',k)
+ const audioOrigin='https://mancstream.tnttommy-f.workers.dev'
+ if(k==='audio'&&(!state.mediaOrigin||state.mediaOrigin===audioOrigin)){
+   const u=new URL('/audio',audioOrigin)
+   u.searchParams.set('lang',state.de?'de':'en')
+   u.searchParams.set('app','1')
+   for(const key of ['accent','base','glow'])u.searchParams.set(key,document.body.style.getPropertyValue('--'+key))
+   if(state.mediaOrigin===audioOrigin)u.hash=state.libraryFragment||''
+   return send('audioLibrary',u.href)
+ }
  if(state.mediaOrigin&&['books','audio'].includes(k)){
    try{
      const u=new URL('/'+k,state.mediaOrigin)

@@ -16,6 +16,7 @@ private extension WKWebView {
 
 struct Shell: View {
     @EnvironmentObject var store: LibraryStore
+    @State private var audioLibrary: AudioLibrary?
     @State private var guide = false
     @State private var importing = false
     @State private var previews: [Channel] = []
@@ -43,6 +44,7 @@ struct Shell: View {
             switch command["op"] as? String {
             case "radio": CentreRadio.shared.tune(value,web:web)
             case "radioTimer": CentreRadio.shared.timer(Int(value) ?? 0)
+            case "audioLibrary": if let url=URL(string:value), AudioLibrary.allowed(url) { audioLibrary=AudioLibrary(url:url) }
             case "mediaLink": if let url=URL(string:value), url.scheme=="https" { UIApplication.shared.open(url) }
             case "accent": UserDefaults.standard.set(value,forKey:"accent")
             case "cancelSleep": SleepClock.shared.set(nil)
@@ -154,6 +156,7 @@ struct Shell: View {
             }
             .interactiveDismissDisabled()
         }
+        .fullScreenCover(item:$audioLibrary) { library in library }
         .sheet(isPresented:$classic) { MainView().environmentObject(store) }
     }
 }
