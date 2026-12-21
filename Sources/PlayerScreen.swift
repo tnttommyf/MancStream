@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import AVKit
 import AVFoundation
@@ -13,6 +14,7 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
     var gravity: AVLayerVideoGravity = .resizeAspect
     var live: LiveActions?
+    var transition:()->Void
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
@@ -30,11 +32,18 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
         controller.videoGravity = gravity
         if controller.player !== player { controller.player = player }
     }
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(transition) }
     static func dismantleUIViewController(_ controller:AVPlayerViewController,coordinator:Coordinator){
         coordinator.controls.remove()
     }
     @MainActor final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
+        let transition:()->Void
+        init(_ transition:@escaping()->Void){self.transition=transition;super.init()}
+        func playerViewControllerWillStartPictureInPicture(_ playerViewController:AVPlayerViewController){transition()}
+        func playerViewControllerWillStopPictureInPicture(_ playerViewController:AVPlayerViewController){transition()}
+        func playerViewController(_ playerViewController:AVPlayerViewController,failedToStartPictureInPictureWithError error:Error){
+            PlaybackSession.log.error("PiP error code \((error as NSError).code,privacy:.public)")
+        }
         let controls=FullScreenStations()
         var readiness:NSKeyValueObservation?
         func observe(_ controller:AVPlayerViewController){
@@ -85,7 +94,7 @@ struct PlayerScreen: View {
         }
     }
     @State private var decoderStart=Date()
-    @State private var loadingSince=Date()
+    @State private var health=StreamHealth()
     @State private var fallbackAttempted=false
     @State private var triedAlternate=false
     private var visible:[Channel] {
@@ -131,7 +140,7 @@ struct PlayerScreen: View {
         _lastPosition=State(initialValue:resume)
         self.tuned=tuned
         self.displayName=title
-        _session = StateObject(wrappedValue:PlaybackSession(url:channel.url))
+        _session = StateObject(wrappedValue:PlaybackSession(url:channel.url,live:channel.category == .live))
     }
     @State private var locked = false
     @State private var retries = 0
@@ -158,7 +167,7 @@ struct PlayerScreen: View {
     }
     private func switchTo(_ next:Channel) {
         guard next.id != channel.id else { return }
-        loadingSince=Date()
+        health=StreamHealth()
         session.track(next.id)
         channel=next
         failed=false; ready=false; retries=0; primed=false; interrupted=false
@@ -184,7 +193,7 @@ struct PlayerScreen: View {
             if let engine=session.decoder {
                 DecoderSurface(engine:engine,gravity:gravity)
                 if !locked && (!expanded || showing) { DecoderControls(engine:engine,german:german) }
-            } else { NativeVideoPlayer(player:session.player,gravity:gravity,live:live) }
+            } else { NativeVideoPlayer(player:session.player,gravity:gravity,live:live,transition:session.protectTransition) }
         }
             .aspectRatio(expanded ? nil : 16/9,contentMode:.fit)
             .simultaneousGesture(TapGesture().onEnded { if expanded {reveal()} })
@@ -300,7 +309,7 @@ struct PlayerScreen: View {
                 }.padding()
             } else if failed {
                 Text(issue.isEmpty ? tr("Check your connection, provider access and video format.","Dieser Stream kann nicht abgespielt werden. Prüfe Verbindung, Anbieter-Zugang und Videoformat.") : issue).multilineTextAlignment(.center).foregroundStyle(.secondary).padding()
-                Button(tr("Retry","Erneut versuchen")) { failed=false; ready=false; retries=0; interrupted=false; triedAlternate=false; fallbackAttempted=false;loadingSince=Date(); session.retry(from:lastPosition) }.buttonStyle(.borderedProminent)
+                Button(tr("Retry","Erneut versuchen")) { failed=false; ready=false; retries=0; interrupted=false; triedAlternate=false; fallbackAttempted=false;health=StreamHealth(); session.retry(from:lastPosition) }.buttonStyle(.borderedProminent)
             } else if !ready || buffering {
                 ProgressView(tr("Loading stream …","Stream wird geladen …")).padding()
             }
@@ -354,7 +363,8 @@ struct PlayerScreen: View {
             session.play(); if !stations.isEmpty { announce() } } }
         .onDisappear { hideTask?.cancel() }
         // Do not pause on backgrounding: PiP must continue while Telegram is open.
-        .onChange(of:scenePhase) { _,_ in session.checkDeadline() }
+        .onChange(of:scenePhase) { _,_ in session.checkDeadline();session.protectTransition() }
+        .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)){session.interruption($0)}
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemFailedToPlayToEndTime)) { note in
             if let item=note.object as? AVPlayerItem, item === session.player.currentItem { interrupted=true }
         }
@@ -399,7 +409,7 @@ struct PlayerScreen: View {
                     if engine.playbackState == .finished {
                         session.close(); report(channel.id,0,0,true);dismiss();return
                     }
-                    if session.running || engine.playbackState == .paused {decoderStart=Date()}
+                    if session.transition || session.running || engine.playbackState == .paused {decoderStart=Date()}
                     if session.running && session.position.isFinite {lastPosition=session.position}
                     if session.decoderFailure != nil || Date().timeIntervalSince(decoderStart)>16 {
                         if !triedAlternate {
@@ -410,7 +420,7 @@ struct PlayerScreen: View {
                             if let corrected,corrected != channel.url {
                                 session.tune(corrected)
                                 if lastPosition>0 {session.seekTo(lastPosition)}
-                                loadingSince=Date();fallbackAttempted=false
+                                health=StreamHealth();fallbackAttempted=false
                                 continue
                             }
                         }
@@ -423,8 +433,15 @@ struct PlayerScreen: View {
                 }
                 if let item=session.player.currentItem,!failed {
                     let player=session.player
-                    if player.timeControlStatus != .waitingToPlayAtSpecifiedRate && item.status == .readyToPlay {loadingSince=Date()}
-                    let stalled=Date().timeIntervalSince(loadingSince)>15
+                    if session.transition {
+                        health=StreamHealth()
+                        do {try await Task.sleep(nanoseconds:500_000_000)} catch {break}
+                        continue
+                    }
+                    let snapshot=health.update(now:ProcessInfo.processInfo.systemUptime,position:session.position,
+                        playing:session.running,waitingForData:player.timeControlStatus == .waitingToPlayAtSpecifiedRate || item.status == .unknown)
+                    if snapshot.stable && retries>0 {retries=0}
+                    let stalled=snapshot.stalled
                     if item.status == .failed || interrupted || stalled {
                         let failure=item.error as NSError?
                         let nested=(failure?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
@@ -444,7 +461,7 @@ struct PlayerScreen: View {
                             if alternative==nil { alternative=await resolve(channel) }
                             guard !Task.isCancelled,player.currentItem === item,!session.expired else {continue}
                             if let url=alternative,url != channel.url {
-                                interrupted=false; loadingSince=Date(); session.tune(url)
+                                interrupted=false; health=StreamHealth(); session.tune(url)
                                 if lastPosition>0 { await player.seek(to:CMTime(seconds:lastPosition,preferredTimescale:600)) }
                                 continue
                             }
@@ -464,14 +481,19 @@ struct PlayerScreen: View {
                         else if status>=400 { issue="HTTP "+String(status) }
                         else if [-11828,-11829,-11833,-11838].contains(error?.code ?? 0) { issue=tr("AVPlayer cannot open this format or codec.","AVPlayer kann dieses Format oder diesen Codec nicht öffnen.") }
                         else { issue=tr("Playback interrupted","Wiedergabe unterbrochen")+" · AVPlayer "+String(code ?? status) }
-                        if retries<2 && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
+                        if retries<StreamHealth.delays.count && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
+                            let delay=StreamHealth.delays[retries]
+                            PlaybackSession.log.notice("Retry after \(delay,privacy:.public)s HTTP \(status,privacy:.public) AV \(code ?? 0,privacy:.public)")
                             retries+=1
-                            loadingSince=Date()
+                            health=StreamHealth()
                             ready=false;buffering=true
-                            do { try await Task.sleep(nanoseconds:2_000_000_000) } catch { break }
+                            do { try await Task.sleep(nanoseconds:delay*1_000_000_000) } catch { break }
                             if !session.expired && player.currentItem === item {
+                                if session.transition || (item.status == .readyToPlay && !interrupted && player.timeControlStatus != .waitingToPlayAtSpecifiedRate) {
+                                    retries=max(0,retries-1);continue
+                                }
                                 interrupted=false;primed=false
-                                loadingSince=Date(); session.retry(from:lastPosition)
+                                health=StreamHealth(); session.retry(from:lastPosition)
                             }
                         } else { failed=true }
                     } else {
@@ -480,7 +502,7 @@ struct PlayerScreen: View {
                         let p=player.currentTime().seconds
                         if ready && p.isFinite {
                             if stations.isEmpty && p>0 { lastPosition=p }
-                            if !primed && buffering && player.reasonForWaitingToPlay == .toMinimizeStalls &&
+                            if stations.isEmpty && !primed && buffering && player.reasonForWaitingToPlay == .toMinimizeStalls &&
                                 item.loadedTimeRanges.contains(where: {
                                     let r=$0.timeRangeValue
                                     return r.start.seconds<=p && r.end.seconds-p>=2.5
@@ -490,7 +512,7 @@ struct PlayerScreen: View {
                             }
                             if player.timeControlStatus == .playing {
                                 primed=true
-                                item.preferredForwardBufferDuration=0
+                                if stations.isEmpty && item.preferredForwardBufferDuration != 0 {item.preferredForwardBufferDuration=0}
                             }
                         }
                     }

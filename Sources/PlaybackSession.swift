@@ -2,6 +2,31 @@ import Foundation
 import AVKit
 import Combine
 import KSPlayer
+import OSLog
+
+struct StreamHealth {
+    private var waiting:TimeInterval?
+    private var healthy:TimeInterval?
+    private var last:Double?
+    private var previous:TimeInterval?
+    mutating func update(now:TimeInterval,position:Double,playing:Bool,waitingForData:Bool)->(stalled:Bool,stable:Bool){
+        // A suspended process cannot observe the interval it missed.
+        if let previous,now-previous>3 {waiting=nil;healthy=nil}
+        previous=now
+        defer {if position.isFinite {last=position}}
+        if playing,position.isFinite,let last,position>last {
+            waiting=nil
+            if healthy==nil {healthy=now}
+            return (false,now-(healthy ?? now)>=60)
+        }
+        if waitingForData {
+            healthy=nil
+            if waiting==nil {waiting=now}
+        }else if !playing {healthy=nil;waiting=nil}
+        return (waitingForData && now-(waiting ?? now)>=30,false)
+    }
+    static let delays:[UInt64]=[1,2,4,8,12]
+}
 
 @MainActor final class SleepClock:ObservableObject {
     static let shared=SleepClock()
@@ -26,6 +51,31 @@ import KSPlayer
 
 @MainActor final class PlaybackSession: ObservableObject {
     let player: AVPlayer
+    private let live:Bool
+    static let log=Logger(subsystem:"com.mancstream.iptv",category:"Playback")
+    var transitioningUntil:TimeInterval=0
+    var audioInterrupted=false
+    var resumeAfterInterruption=false
+    var transition:Bool {audioInterrupted || ProcessInfo.processInfo.systemUptime<transitioningUntil}
+    func protectTransition(){
+        transitioningUntil=ProcessInfo.processInfo.systemUptime+4
+    }
+    func interruption(_ note:Notification){
+        guard let raw=note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else{return}
+        if raw==AVAudioSession.InterruptionType.began.rawValue {
+            audioInterrupted=true
+            resumeAfterInterruption=running || player.rate>0 || since != nil || decoder?.isPlaying==true
+        }else{
+            audioInterrupted=false;protectTransition()
+            let flags=note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            checkDeadline()
+            if !expired,resumeAfterInterruption,AVAudioSession.InterruptionOptions(rawValue:flags).contains(.shouldResume){
+                activate()
+                if let decoder {decoder.play()}else if player.currentItem != nil {player.play()}
+            }
+            resumeAfterInterruption=false
+        }
+    }
     private var url: URL
     var decoderFailure:Int?
     @Published var decoder:KSMEPlayer?
@@ -41,11 +91,12 @@ import KSPlayer
         else {player.seek(to:CMTime(seconds:p,preferredTimescale:600))}
     }
     func decode(from:Double){
-        stopMedia()
+        stopMedia(deactivate:false)
+        activate()
         KSOptions.logger=SilentDecoderLog()
         let options=KSOptions()
         options.hardwareDecode=true
-        options.userAgent="MancStream/2.2.1"
+        options.userAgent="MancStream/2.2.2"
         options.preferredForwardBufferDuration=1.5
         options.maxBufferDuration=16
         options.startPlayTime=max(0,from)
@@ -86,17 +137,23 @@ import KSPlayer
     @Published private(set) var expired = false
     @Published private(set) var audioWarning = false
 
-    init(url: URL) {
+    init(url: URL,live:Bool=false) {
+        self.live=live
         self.url = url
         self.player = AVPlayer(url:url)
-        player.currentItem?.preferredForwardBufferDuration=2
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        player.automaticallyWaitsToMinimizeStalling=true
+        player.currentItem?.preferredForwardBufferDuration=live ? 10:2
     }
-    func play() {
+    private func activate() {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback,mode:.moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
             audioWarning = false
         } catch { audioWarning = true }
+    }
+    func play() {
+        activate()
         if player.currentItem == nil {
             player.replaceCurrentItem(with:AVPlayerItem(url:url))
         }
@@ -105,19 +162,18 @@ import KSPlayer
         player.play()
     }
     func tune(_ next:URL) {
-        player.pause()
-        player.currentItem?.cancelPendingSeeks()
-        player.replaceCurrentItem(with:nil)
         url=next
         retry()
     }
     func retry(from position:Double=0) {
-        stopMedia()
+        if decoder != nil {stopMedia(deactivate:false)}
+        player.currentItem?.cancelPendingSeeks()
         let item=AVPlayerItem(url:url)
-        item.preferredForwardBufferDuration=2
+        item.preferredForwardBufferDuration=live ? 10:2
         player.replaceCurrentItem(with:item)
         if position.isFinite && position>0 { player.seek(to:CMTime(seconds:position,preferredTimescale:600)) }
-        play()
+        if audioWarning {activate()}
+        player.play()
     }
     func checkDeadline(){SleepClock.shared.check()}
     func expire(){expired=true;stopMedia()}
@@ -127,7 +183,7 @@ import KSPlayer
         if SleepClock.shared.active === self {SleepClock.shared.active=nil}
         stopMedia()
     }
-    private func stopMedia() {
+    private func stopMedia(deactivate:Bool=true) {
         decoder?.delegate=nil
         decoder?.pipController?.stopPictureInPicture()
         decoder?.shutdown()
@@ -136,7 +192,7 @@ import KSPlayer
         player.currentItem?.cancelPendingSeeks()
         // Disconnect the underlying live stream, rather than only muting it.
         player.replaceCurrentItem(with:nil)
-        try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
+        if deactivate {try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)}
     }
 }
 
