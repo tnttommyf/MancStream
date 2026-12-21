@@ -1,0 +1,18 @@
+name: Attach verified android-2.2.4-build11 package
+on:
+  push:
+    branches: [delivery/android-2.2.4-build11]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          echo '45ed8ecd60b66257038bf7131d7aaee28cfd1d43bc6db8a29c03172a6e14c794  MancStream-Android-2.2.4.apk' | sha256sum --check
+          gh release upload 'android-2.2.4-build11' 'MancStream-Android-2.2.4.apk'
+        env:
+          GH_TOKEN: ${{ github.token }}
