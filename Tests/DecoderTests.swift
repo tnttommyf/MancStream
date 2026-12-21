@@ -74,7 +74,7 @@ private struct SurfaceProbe: UIViewRepresentable {
 }
 
 extension DecoderTests {
-    @MainActor func testViewport() {
+    @MainActor func testViewport() async throws {
         let surface = UIView()
         func screen(_ expanded: Bool, _ controls: Bool) -> some View {
             PlaybackViewport(expanded: expanded) {
@@ -86,12 +86,24 @@ extension DecoderTests {
         let host = UIHostingController(rootView: screen(false,true))
         host.safeAreaRegions = []
         let size = CGSize(width: 844, height: 390)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene:scene)
+        let parentController = UIViewController()
+        window.rootViewController = parentController
+        window.isHidden = false
+        defer { window.isHidden = true }
+        parentController.addChild(host)
+        parentController.view.addSubview(host.view)
         host.view.frame = CGRect(origin: .zero, size: size)
+        host.didMove(toParent:parentController)
+        try await Task.sleep(nanoseconds:300_000_000)
+        XCTAssertNotNil(surface.window)
         host.view.layoutIfNeeded()
         XCTAssertEqual(surface.bounds.width, 390 * 16.0 / 9, accuracy: 1)
         let parent = surface.superview
         for visible in [true,false,true,false] {
             host.rootView = screen(true,visible)
+            try await Task.sleep(nanoseconds:200_000_000)
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()
             XCTAssertEqual(surface.bounds.size,size)
@@ -148,6 +160,9 @@ extension DecoderTests {
         let item = try XCTUnwrap(session.player.currentItem)
         let layer = AVPlayerLayer(player:session.player)
         layer.frame = CGRect(x:0,y:0,width:320,height:180)
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first)
+        window.layer.addSublayer(layer)
+        defer { layer.removeFromSuperlayer() }
         XCTAssertEqual(item.preferredForwardBufferDuration,0)
         session.play()
         var health = StreamHealth()

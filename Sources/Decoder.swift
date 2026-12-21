@@ -14,7 +14,11 @@ struct PlaybackViewport<Content: View>: View {
         ZStack {
             if expanded { Color.clear }
             else { Color.clear.aspectRatio(16/9, contentMode: .fit) }
-        }.overlay { content().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }.overlay {
+            GeometryReader { viewport in
+                content().frame(width: viewport.size.width, height: viewport.size.height)
+            }
+        }
     }
 }
 
