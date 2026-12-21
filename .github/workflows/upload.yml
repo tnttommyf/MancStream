@@ -1,0 +1,18 @@
+name: Attach verified android-2.2.6-build13 package
+on:
+  push:
+    branches: [delivery/android-2.2.6-build13]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          echo 'a82bc208a31794106be038c9d72aeee871dc144fc60adab6dc666c8cda21d4ad  MancStream-Android-2.2.6.apk' | sha256sum --check
+          gh release upload 'android-2.2.6-build13' 'MancStream-Android-2.2.6.apk'
+        env:
+          GH_TOKEN: ${{ github.token }}
