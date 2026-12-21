@@ -157,29 +157,55 @@ async function openBook(b){
   function play(i,at,auto){
    const f=files[i];if(!f)return
    started=false;chapter.value=i;d.file=f.id;d.time=at
+   if(session&&window.MediaMetadata){
+    const artwork=meta.cover?[{src:new URL('/api/cover/'+b.id,location.origin).href}]:[]
+    session.metadata=new MediaMetadata({title:meta.title,artist:meta.author||'',album:f.name,artwork})
+   }
    audio.src='/api/file/'+f.id
    audio.onloadedmetadata=()=>{audio.currentTime=at;audio.playbackRate=rate;started=true}
    if(auto)audio.play().catch(e=>say(e.message))
   }
+  const session=navigator.mediaSession
+  const actions={
+   play:()=>audio.play().catch(e=>say(e.message)),pause:()=>audio.pause(),
+   nexttrack:()=>play(+chapter.value+1,0,true),previoustrack:()=>play(+chapter.value-1,0,true),
+   seekbackward:e=>audio.currentTime=Math.max(0,audio.currentTime-(e.seekOffset||15)),
+   seekforward:e=>audio.currentTime=Math.min(audio.duration||Infinity,audio.currentTime+(e.seekOffset||15)),
+   seekto:e=>{if(Number.isFinite(e.seekTime))audio.currentTime=e.seekTime}
+  }
+  function bind(enabled){
+   if(!session)return
+   for(const [key,fn] of Object.entries(actions)){
+    try{session.setActionHandler(key,enabled?fn:null)}catch{}
+   }
+   if(!enabled)session.metadata=null
+  }
+  bind(true)
   audio.onerror=()=>say(t('Cannot play this format or stream','Format oder Stream nicht abspielbar'))
-  audio.onended=()=>{if(!ended&&+chapter.value+1<files.length)play(+chapter.value+1,0,true);else save()}
+  audio.onended=()=>{if(!expired()&&!ended&&+chapter.value+1<files.length)play(+chapter.value+1,0,true);else save()}
   for(const n of [-1,1])btn(n<0?t('Previous','Vorheriges'):t('Next','Nächstes'),()=>play(+chapter.value+n,0,true))
   for(const n of [-30,-15,15,30])btn((n>0?'+':'')+n+' s',()=>audio.currentTime=Math.max(0,audio.currentTime+n))
   select([1,.5,.75,1.25,1.5,1.75,2].map(n=>[n,n+'×']),n=>{rate=+n;audio.playbackRate=rate})
   const info=el('p')
   select([[0,t('Sleep timer · off','Sleep Timer · aus')],...[5,10,15,20,30,45,60,90,120].map(n=>[n,n+' min']),[-1,t('Chapter end','Kapitelende')],[-2,t('Custom','Eigene Zeit')]],n=>{
    if(n==='-2')n=Number(prompt('Minuten / Minutes'))
-   timer=n>0?Date.now()+n*60000:0;ended=n==='-1'
+   delete info.dataset.expired;timer=n>0?Date.now()+n*60000:0;ended=n==='-1'
   })
   function persist(){if(started){d.time=audio.currentTime;save()}}
+  function expired(){
+   if(!timer||Date.now()<timer)return false
+   timer=0;ended=true;info.dataset.expired='1';audio.pause();persist();return true
+  }
+  audio.onplaying=()=>{if(!timer&&info.dataset.expired){ended=false;delete info.dataset.expired}}
+  audio.ontimeupdate=expired
   const tick=setInterval(()=>{
    info.textContent=timer?stamp(Math.max(0,(timer-Date.now())/1000)):''
-   if(timer&&Date.now()>=timer){timer=0;audio.pause();persist()}
+   expired()
   },1000)
   const sync=setInterval(()=>{if(!audio.paused)persist()},10000)
   audio.onpause=persist
   window.onpagehide=persist
-  stop=()=>{clearInterval(tick);clearInterval(sync);audio.onpause=null;window.onpagehide=null;persist();audio.pause();audio.removeAttribute('src');audio.load()}
+  stop=()=>{bind(false);audio.onplaying=audio.ontimeupdate=audio.onended=audio.onerror=audio.onloadedmetadata=null;clearInterval(tick);clearInterval(sync);audio.onpause=null;window.onpagehide=null;persist();audio.pause();audio.removeAttribute('src');audio.load()}
   const jump=m=>play(Math.max(0,files.findIndex(f=>f.id===m.file)),m.time||0,false)
   btn(t('Bookmark','Lesezeichen'),()=>{d.marks.push({file:d.file,time:audio.currentTime,label:(+chapter.value+1)+' · '+stamp(audio.currentTime)});markList(jump);save()})
   markList(jump);jump(d)
