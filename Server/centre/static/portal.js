@@ -38,8 +38,60 @@ async function api(path,body){
  return r.json()
 }
 let lib,active,stop=()=>{},sort='added',term=''
+const inAudioApp=area==='audio'&&query.get('app')==='1'
+function readerLogin(){
+ const panel=el('details')
+ el('summary',t('Open with private address','Mit privater Adresse öffnen'),panel)
+ const address=field(t('Private app address','Private App-Adresse'),'password',panel)
+ address.autocomplete='off'
+ btn(t('Open library','Bibliothek öffnen'),async()=>{
+  const u=new URL(address.value.trim())
+  if(u.origin!==location.origin||!/^#[a-f0-9]{64}$/.test(u.hash))throw Error(t('Check address','Adresse prüfen'))
+  await api('device',{address:u.hash.slice(1)})
+  await load()
+ },panel)
+}
+function audioImport(parent){
+ const picker=el('input','',parent)
+ picker.type='file';picker.multiple=true;picker.hidden=true
+ picker.accept='audio/*,.mp3,.m4a,.m4b,.aac,.flac,.wav,.ogg,.opus'
+ const open=btn(t('Import','Importieren'),()=>{picker.value='';picker.click()},parent)
+ open.style.cssText='width:100%;margin:12px 0;font-weight:700;color:var(--accent);min-height:50px'
+ const box=el('div','',parent)
+ picker.onchange=run(async()=>{
+  box.replaceChildren()
+  const files=Array.from(picker.files).filter(f=>/\.(mp3|m4[ab]|aac|flac|wav|ogg|opus)$/i.test(f.name))
+  if(!files.length||files.length!==picker.files.length)throw Error(t('Choose audio files only','Bitte nur Audiodateien auswählen'))
+  const sendFiles=async group=>{
+   const controls=Array.from(main.querySelectorAll('button,input,select'))
+   controls.forEach(x=>x.disabled=true)
+   try{await upload(files,'',group,box)}
+   finally{controls.forEach(x=>x.disabled=false)}
+  }
+  if(files.length===1)return sendFiles('')
+  el('p',files.length+t(' files selected',' Dateien ausgewählt'),box)
+  const title=field(t('Audiobook title','Hörbuchtitel'),'text',box)
+  btn(t('Import as chapters','Als Kapitel importieren'),()=>{
+   const value=title.value.trim()
+   if(!value||value.length>240)throw Error(t('Enter a title','Bitte einen Titel eingeben'))
+   return sendFiles('app/'+value.replaceAll('/','∕'))
+  },box)
+  btn(t('Import as separate books','Als einzelne Hörbücher importieren'),()=>sendFiles(''),box)
+  btn(t('Cancel','Abbrechen'),()=>box.replaceChildren(),box)
+ })
+}
 function login(){
  main.replaceChildren()
+ if(inAudioApp){
+  const access=el('details')
+  const summary=el('summary',t('Import','Importieren'),access);summary.className='button';summary.style.cssText='display:block;text-align:center;margin:14px 0;color:var(--accent)'
+  el('p',t('Sign in as the owner to import audiobooks.','Zum Importieren mit dem Inhaberpasswort anmelden.'),access)
+  const pw=field(t('Password','Passwort'),'password',access)
+  pw.autocomplete='current-password'
+  btn(t('Sign in','Anmelden'),async()=>{await api('login',{name:'owner',password:pw.value});await load()},access)
+  readerLogin()
+  return
+ }
  const name=field(t('Account','Konto')),pw=field(t('Password','Passwort'),'password')
  if(window.r2Portal){name.value='owner';name.readOnly=true}
  btn(t('Sign in','Anmelden'),async()=>{await api('login',{name:name.value,password:pw.value});await load()})
@@ -54,6 +106,7 @@ async function load(){
  btn(t('Log out','Abmelden'),async()=>{stop();await api('logout',{});location.reload()},$('#account'))
  if(['youtube','spotify'].includes(area))return service()
  if(lib.owner){
+  if(inAudioApp)audioImport(main)
   const shared=el('details')
   el('summary',t('Library access','Bibliothekszugang'),shared)
   if(lib.address){
@@ -70,11 +123,13 @@ async function load(){
     catch(e){box.checked=!box.checked;box.disabled=false;throw e}
    })
   }
+  if(!inAudioApp){
   const panel=el('details');el('summary',t('Import','Importieren'),panel)
   for(const folder of [false,true]){
    const file=field(folder?t('Folder','Ordner'):t('Files','Dateien'),'file',panel)
    file.multiple=true;if(folder)file.setAttribute('webkitdirectory','')
    file.onchange=run(()=>upload(file.files))
+  }
   }
  }
  const search=field(t('Search','Suche'),'search');search.value=term
@@ -97,12 +152,13 @@ async function load(){
  }
  render()
 }
-async function upload(files,book=''){
- const meter=el('progress');meter.max=1
+async function upload(files,book='',group='',parent=main){
+ const meter=el('progress','',parent);meter.max=1
  let duplicates=0
  for(const file of files){
   if(!/\.(mp3|m4[ab]|aac|flac|wav|ogg|opus|pdf|epub|txt|fb2|cbz)$/i.test(file.name)){if(files.length===1)throw Error(t('Unsupported file','Datei nicht unterstützt'));continue}
-  const folder=file.webkitRelativePath?.split('/').slice(0,-1).join('/')||''
+  const folder=group||file.webkitRelativePath?.split('/').slice(0,-1).join('/')||''
+  if(inAudioApp)say(file.name+' …')
   const {id,offset,chunk}=await api('upload',{seconds:await window.r2Portal?.duration(file),name:file.name,size:file.size,modified:file.lastModified,folder,book})
   let pos=offset
   do{
