@@ -9,9 +9,19 @@ function image(x,cls=''){
   if(!src&&x.kind==='live')return '<img src="logo.jpg" alt="">' 
   return '<img decoding="async" loading="lazy" referrerpolicy="no-referrer" class="'+cls+'" data-cover="'+esc(parent.id)+'" '+(src?'src="'+esc(src)+'"':'')+' alt="">'
 }
+const renderedCovers=new Map()
 function observeCovers(){
   observer.disconnect()
-  for(const img of document.querySelectorAll('img[data-cover]:not([src])'))observer.observe(img)
+  renderedCovers.clear()
+  for(const img of document.querySelectorAll('img[data-cover]')){
+    const id=img.dataset.cover
+    if(!renderedCovers.has(id))renderedCovers.set(id,[])
+    renderedCovers.get(id).push(img)
+    if(!img.hasAttribute('src'))observer.observe(img)
+  }
+  for(const queue of [coverQueue,fallbackQueue]){
+    for(const [key,task] of queue)if(!task.img.isConnected)queue.delete(key)
+  }
 }
 const observer=new IntersectionObserver(entries=>{
   for(const entry of entries)if(entry.isIntersecting){
@@ -59,7 +69,7 @@ window.posterResult=(key,bytes)=>{
     const src='data:image/jpeg;base64,'+bytes
     posterMemory.set(key,src)
     if(posterMemory.size>80)posterMemory.delete(posterMemory.keys().next().value)
-    if(task.source===lib.selected)for(const img of document.querySelectorAll('img[data-cover]'))if(img.dataset.cover===task.id)img.src=src
+    if(task.source===lib.selected)for(const img of renderedCovers.get(task.id)||[])if(img.isConnected)img.src=src
   }else if(task.source===lib.selected){
     missed.set(key,Date.now()+60000)
     if(!retried.has(key)){
@@ -96,7 +106,11 @@ function queueCover(img,fallback=false){
   if(!x||x.kind==='live'||!img.isConnected)return
   if(ios&&!fallback){
     const key=lib.selected+'|'+x.id+'|'+(x.logo||'')
-    if(posterMemory.has(key)){img.src=posterMemory.get(key);return}
+    if(posterMemory.has(key)){
+      const src=posterMemory.get(key)
+      posterMemory.delete(key);posterMemory.set(key,src)
+      img.src=src;return
+    }
     if(posterTasks.has(key))return
     if(missed.get(key)>Date.now()){
       if(book.covers?.[x.id]&&!unavailable.has(book.covers[x.id]))img.src=book.covers[x.id]
@@ -141,7 +155,7 @@ window.coverResult=(key,rows)=>{
       book.covers||={}
       book.covers[id]=url
       if(Object.keys(book.covers).length>600)delete book.covers[Object.keys(book.covers)[0]]
-      for(const img of document.querySelectorAll('img[data-cover]'))if(img.dataset.cover===id&&!img.hasAttribute('src'))img.src=url
+      for(const img of renderedCovers.get(id)||[])if(img.isConnected&&!img.hasAttribute('src'))img.src=url
       deferSave()
     }else if(!rows.length&&!retried.has('lookup|'+key)){
       retried.add('lookup|'+key)
@@ -155,7 +169,7 @@ window.coverResult=(key,rows)=>{
 }
 let saveTimer
 function deferSave(){clearTimeout(saveTimer);saveTimer=setTimeout(save,300)}
-window.playbackClosed=()=>{save();if(!document.activeElement?.matches('input,textarea'))draw()}
+window.playbackClosed=()=>{if(room?.started)disconnect();save();if(!document.activeElement?.matches('input,textarea'))draw()}
 function canResume(x){return x.kind!=='live'&&rec(x).position>0&&!watched(x)&&!rec(x).hidden}
 function showActions(target){
   const x=itemMap.get(target.dataset.resume)

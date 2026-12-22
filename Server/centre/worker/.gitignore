@@ -2,3 +2,4 @@
 .dev.vars*
 .env*
 dist/
+artwork/

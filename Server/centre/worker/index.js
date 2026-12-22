@@ -65,13 +65,14 @@ async function route(req,env){
  if(path==='/static/audio.js')return page(tags,'text/javascript')
  if(path==='/static/cover.css'){
   const n=u.searchParams.get('cover')
-  if(!/^[3-8]$/.test(n))return page(skins,'text/css')
+  if(!/^(?:[3-9]|10)$/.test(n))return page(skins,'text/css')
+  if(+n>=9)return page(skins+'body[data-full="'+n+'"]{--artwork:url(/art/full-'+n+'.jpg)}',"text/css")
   const artwork=extraCovers.split('\n')[Number(n)-3]
   return page(skins+'body[data-full="'+n+'"]{--artwork:url(data:image/jpeg;base64,'+artwork+')}','text/css')
  }
  if(['/audio','/youtube'].includes(path)||(path==='/books'&&u.searchParams.has('inline'))){
   const n=u.searchParams.get('cover')
-  const choice=!u.searchParams.has('inline')&&/^[3-8]$/.test(n)?'?cover='+n:''
+  const choice=!u.searchParams.has('inline')&&/^(?:[3-9]|10)$/.test(n)?'?cover='+n:''
   const extra='<link rel="stylesheet" href="/static/cover.css'+choice+'">'+(path==='/audio'?'<script src="/static/audio.js"></script>':'')
   return page(html.replace('</head>',extra+'</head>'),'text/html')
  }
@@ -290,6 +291,12 @@ async function serve(req,bucket,file,u){
 }
 export default {
  async fetch(req,env){
+  const watch=new URL(req.url).pathname.match(/^\/watch\/([0-9]{6})$/)
+  if(watch){
+   if(req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response(null,{status:426})
+   if(!(await env.WATCH_LIMIT.limit({key:req.headers.get('CF-Connecting-IP')||'local'})).success)return new Response(null,{status:429})
+   return env.WATCH.get(env.WATCH.idFromName(watch[1])).fetch(req)
+  }
   let r
   try{r=await route(req,env)}
   catch(e){r=e instanceof Response?e:new Response(null,{status:e instanceof SyntaxError?400:503})}
@@ -446,4 +453,67 @@ async function registerObjects(req,bucket){
   return fresh.length
  })
  return json({added})
+}
+
+// One short-lived object per invitation. No catalogue URLs or user secrets.
+export class WatchRoom {
+ constructor(ctx){this.ctx=ctx}
+ fetch(req){
+  const pair=new WebSocketPair(), ws=pair[1]
+  this.ctx.acceptWebSocket(ws)
+  ws.serializeAttachment({since:Date.now()})
+  this.ctx.storage.getAlarm().then(a=>{if(!a)this.ctx.storage.setAlarm(Date.now()+30000)})
+  return new Response(null,{status:101,webSocket:pair[0]})
+ }
+ peers(){return this.ctx.getWebSockets().filter(s=>s.readyState===1)}
+ find(role){return this.peers().find(s=>s.deserializeAttachment()?.role===role)}
+ webSocketMessage(ws,raw){
+  try{
+   if(typeof raw!=='string'||raw.length>1024)throw Error()
+   const m=JSON.parse(raw), a=ws.deserializeAttachment(), now=Date.now()
+   const host=this.find('host'),guest=this.find('guest')
+   if(!a.role){
+    if(m.op==='host'&&!host&&!guest){
+     const {kind,title,year,season,episode}=m.media
+     if(!['series','movies'].includes(kind)||typeof title!=='string'||!title||title.length>240||
+       !/^[\p{L}\p{N} ]+$/u.test(title)||typeof year!=='string'||!/^([0-9]{4})?$/.test(year)||
+       ![season,episode].every(i=>Number.isSafeInteger(i)&&i>=0))throw Error()
+     ws.serializeAttachment({role:'host',since:now,media:{kind,title,year,season,episode}})
+     this.ctx.storage.setAlarm(now+900000)
+     ws.send('{"role":"host"}')
+    }else if(m.op==='join'&&host&&!guest&&now-host.deserializeAttachment().since<900000){
+     ws.serializeAttachment({role:'guest',since:now})
+     ws.send(JSON.stringify({role:'guest',media:host.deserializeAttachment().media}))
+    }else ws.close(4003,'Unavailable')
+    return
+   }
+   if(a.role==='guest'&&m.op==='ready'&&!a.ready&&host){
+    ws.serializeAttachment({...a,ready:true})
+    host.send('{"start":true}')
+    ws.send('{"start":true}')
+    return
+   }
+   if(a.role==='host'&&guest?.deserializeAttachment().ready&&typeof m.play==='boolean'&&
+      Number.isFinite(m.p)&&m.p>=0&&m.p<=1e7){
+    guest.send(JSON.stringify({play:m.play,p:m.p,seek:m.seek===true}))
+   }
+  }catch{ws.close(4002,'Invalid')}
+ }
+ webSocketClose(ws){
+  const a=ws.deserializeAttachment()
+  if(a?.role==='host'||a?.ready)for(const peer of this.peers())if(peer!==ws)peer.close(1000,'Ended')
+  if(ws.readyState===2)ws.close(1000)
+ }
+ webSocketError(ws){this.webSocketClose(ws)}
+ alarm(){
+  const guest=this.find('guest'),now=Date.now()
+  let next=Infinity
+  for(const s of this.peers()){
+   const a=s.deserializeAttachment()
+   const due=a.since+(!a.role?30000:guest?.deserializeAttachment().ready?43200000:a.role==='host'?900000:60000)
+   if(now>=due)s.close(4004,'Expired')
+   else next=Math.min(next,due)
+  }
+  if(Number.isFinite(next))return this.ctx.storage.setAlarm(next)
+ }
 }

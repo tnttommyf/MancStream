@@ -30,9 +30,9 @@ const assert=require('node:assert/strict')
  const start=await accents()
  for(const width of [360,390,430]){
   await p.setViewportSize({width,height:780})
-  for(const i of [0,1,2,3,4,5,6,7,8]){
+  for(const i of [0,1,2,3,4,5,6,7,8,9,10]){
    await p.evaluate(()=>go('settings',1))
-   assert.equal(await p.locator('.fullOptions button').count(),9)
+   assert.equal(await p.locator('.fullOptions button').count(),11)
    const choice=p.locator('.fullOptions button').nth(i)
    await choice.locator('img').evaluate(img=>img.decode())
    await choice.click()
@@ -71,6 +71,6 @@ const assert=require('node:assert/strict')
  }
  assert.equal(await accents(),start)
  assert.deepEqual(errors,[])
- console.log('Nine designs × three widths passed, native accent unchanged')
+ console.log('Eleven designs × three widths passed, native accent unchanged')
  }finally{await b.close()}
 })()

@@ -14,3 +14,6 @@ const resolve=createRequire(import.meta.url).resolve
 for(const asset of ['pdf','pdf.worker']){
  writeFileSync('dist/'+asset+'.txt',readFileSync(resolve('pdfjs-dist/legacy/build/'+asset+'.min.mjs')))
 }
+const {mkdirSync,copyFileSync}=await import('node:fs')
+mkdirSync('artwork/art',{recursive:true})
+for(const i of [9,10])copyFileSync('../../../Web/full-'+i+'.jpg','artwork/art/full-'+i+'.jpg')

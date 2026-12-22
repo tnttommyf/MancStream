@@ -99,7 +99,9 @@ const fullCovers=[
  ['Christmas Luxury','#071234','#ffdb82','#c59643'],
  ['Traditional Christmas','#27060a','#ffe19a','#bc8433'],
  ['New Year Luxury','#040b1e','#ffda84','#d59032'],
- ['New Year Party','#340508','#ffdf77','#ff8e31']
+ ['New Year Party','#340508','#ffdf77','#ff8e31'],
+ ['Crystal Snowman','#1d0d34','#e2eaff','#78edba'],
+ ['Christmas Glow','#021f18','#ffda86','#d2463a']
 ]
 function currentCover(){
  if(Number.isInteger(state.fullCover)&&fullCovers[state.fullCover])return state.fullCover
@@ -107,7 +109,7 @@ function currentCover(){
 }
 function fullPanel(){
  return '<h2>Full Cover Designs</h2><div class="fullOptions">'+fullCovers.map(([name],i)=>
-  button('<img alt="" src="full-'+i+'.jpg"><span>'+name+(i?'':' · Standard')+'</span>',()=>set('fullCover',i),currentCover()===i?'on':'')
+  button('<img loading="lazy" decoding="async" alt="" src="full-'+i+'.jpg"><span>'+name+(i?'':' · Standard')+'</span>',()=>set('fullCover',i),currentCover()===i?'on':'')
  ).join('')+'</div><h2>'+t('Previous designs','Bisherige Designs')+'</h2>'
 }
 let sentAccent
