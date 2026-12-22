@@ -103,7 +103,7 @@ final class LibraryPane {
             ValueCallback<Uri[]> cb=pending;
             pending=null;
             Uri tree=data==null?null:data.getData();
-            if(result!=RESULT_OK || tree==null || !"content".equals(tree.getScheme())){cb.onReceiveValue(null);return;}
+            if(result!=Activity.RESULT_OK || tree==null || !"content".equals(tree.getScheme())){cb.onReceiveValue(null);return;}
             new Thread(()->{
                 ArrayList<Uri> entries=new ArrayList<>();
                 org.json.JSONArray paths=new org.json.JSONArray();
@@ -124,7 +124,7 @@ final class LibraryPane {
         }
         if(request!=401||pending==null)return;
         ArrayList<Uri> files=new ArrayList<>();
-        if(result==RESULT_OK&&data!=null){
+        if(result==Activity.RESULT_OK&&data!=null){
             if(data.getClipData()!=null){
                 for(int n=0;n<data.getClipData().getItemCount();n++)files.add(data.getClipData().getItemAt(n).getUri());
             }else files.add(data.getData());
