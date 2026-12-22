@@ -458,6 +458,23 @@ async function registerObjects(req,bucket){
 // One short-lived object per invitation. No catalogue URLs or user secrets.
 export class WatchRoom {
  constructor(ctx){this.ctx=ctx}
+ // The existing SQLite object is addressed by the six digits. Only opted-in
+ // hosts can reclaim it, using a separate unpredictable device secret.
+ readInvite(){
+  const db=this.ctx.storage.sql
+  db.exec('CREATE TABLE IF NOT EXISTS invitation (id INTEGER PRIMARY KEY, data TEXT)')
+  const row=db.exec('SELECT data FROM invitation WHERE id=1').toArray()[0]
+  return row?JSON.parse(row.data):null
+ }
+ saveInvite(record){
+  this.ctx.storage.sql.exec('INSERT OR REPLACE INTO invitation VALUES(1,?)',JSON.stringify(record))
+ }
+ clearInvite(){this.ctx.storage.sql.exec('DELETE FROM invitation')}
+ welcome(ws,record){
+  ws.serializeAttachment({role:'host',since:record.since,media:record.media,persistent:true})
+  ws.send(JSON.stringify({role:'host',remaining:Math.max(0,record.since+900000-Date.now())}))
+ }
+
  fetch(req){
   const pair=new WebSocketPair(), ws=pair[1]
   this.ctx.acceptWebSocket(ws)
@@ -473,41 +490,74 @@ export class WatchRoom {
    const m=JSON.parse(raw), a=ws.deserializeAttachment(), now=Date.now()
    const host=this.find('host'),guest=this.find('guest')
    if(!a.role){
-    if(m.op==='host'&&!host&&!guest){
+    let record=this.readInvite()
+    if(record&&now>=record.since+900000&&!guest?.deserializeAttachment()?.ready){
+     this.clearInvite();record=null
+    }
+    if(m.op==='resume'&&record&&record.key===m.key){
+     if(host){
+      host.serializeAttachment({since:now})
+      host.close(4009,'Replaced')
+     }
+     this.welcome(ws,record)
+     if(guest?.deserializeAttachment()?.ready)ws.send('{"start":true}')
+    }else if(m.op==='host'&&!host&&!guest&&!record){
      const {kind,title,year,season,episode}=m.media
      if(!['series','movies'].includes(kind)||typeof title!=='string'||!title||title.length>240||
        !/^[\p{L}\p{N} ]+$/u.test(title)||typeof year!=='string'||!/^([0-9]{4})?$/.test(year)||
        ![season,episode].every(i=>Number.isSafeInteger(i)&&i>=0))throw Error()
-     ws.serializeAttachment({role:'host',since:now,media:{kind,title,year,season,episode}})
+     const media={kind,title,year,season,episode}
+     if(typeof m.key==='string'&&/^[a-f0-9]{64}$/.test(m.key)){
+      record={since:now,media,key:m.key}
+      this.saveInvite(record);this.welcome(ws,record)
+     }else{
+      ws.serializeAttachment({role:'host',since:now,media})
+      ws.send('{"role":"host"}')
+     }
      this.ctx.storage.setAlarm(now+900000)
-     ws.send('{"role":"host"}')
-    }else if(m.op==='join'&&host&&!guest&&now-host.deserializeAttachment().since<900000){
-     ws.serializeAttachment({role:'guest',since:now})
-     ws.send(JSON.stringify({role:'guest',media:host.deserializeAttachment().media}))
+    }else if(m.op==='join'&&!guest&&(record||host)&&now-(record||host.deserializeAttachment()).since<900000){
+     ws.serializeAttachment({role:'guest',since:now,persistent:!!record})
+     ws.send(JSON.stringify({role:'guest',media:(record||host.deserializeAttachment()).media}))
     }else ws.close(4003,'Unavailable')
     return
    }
-   if(a.role==='guest'&&m.op==='ready'&&!a.ready&&host){
+   if(a.persistent&&a.role==='host'&&m.op==='leave'){
+    this.readInvite();this.clearInvite()
+    ws.serializeAttachment({since:now})
+    guest?.close(1000,'Ended');ws.close(1000,'Ended');return
+   }
+   if(a.role==='guest'&&m.op==='ready'&&!a.ready&&(host||a.persistent)){
     ws.serializeAttachment({...a,ready:true})
-    host.send('{"start":true}')
+    host?.send('{"start":true}')
     ws.send('{"start":true}')
+    if(!host)ws.send('{"play":false,"p":0,"seek":false}')
     return
    }
    if(a.role==='host'&&guest?.deserializeAttachment().ready&&typeof m.play==='boolean'&&
       Number.isFinite(m.p)&&m.p>=0&&m.p<=1e7){
+    if(a.persistent)ws.serializeAttachment({...a,p:m.p})
     guest.send(JSON.stringify({play:m.play,p:m.p,seek:m.seek===true}))
    }
   }catch{ws.close(4002,'Invalid')}
  }
  webSocketClose(ws){
   const a=ws.deserializeAttachment()
-  if(a?.role==='host'||a?.ready)for(const peer of this.peers())if(peer!==ws)peer.close(1000,'Ended')
+  if(a?.persistent&&a.role==='host'){
+   const guest=this.find('guest')
+   if(guest?.deserializeAttachment().ready&&Date.now()-a.since<900000)guest.send(JSON.stringify({play:false,p:a.p||0,seek:false}))
+  }else if(a?.role==='host'||a?.ready)for(const peer of this.peers())if(peer!==ws)peer.close(1000,'Ended')
   if(ws.readyState===2)ws.close(1000)
  }
  webSocketError(ws){this.webSocketClose(ws)}
  alarm(){
   const guest=this.find('guest'),now=Date.now()
+  const record=this.readInvite()
   let next=Infinity
+  if(record){
+   if(now<record.since+900000)next=record.since+900000
+   else if(guest?.deserializeAttachment().ready)next=now+60000
+   else this.clearInvite()
+  }
   for(const s of this.peers()){
    const a=s.deserializeAttachment()
    const due=a.since+(!a.role?30000:guest?.deserializeAttachment().ready?43200000:a.role==='host'?900000:60000)
