@@ -1,0 +1,35 @@
+name: Protected mobile draft
+on:
+  push:
+    branches: [delivery/android236-signed]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DRAFT: repos/tnttommyf/MancStream/releases/493232339
+    steps:
+      - uses: actions/checkout@v4
+      - name: Receive the signed APK with an ephemeral runner key
+        run: |
+          set -euo pipefail
+          test "$(gh api "$DRAFT" --jq .draft)" = true
+          umask 077
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$RUNNER_TEMP/transport.pem" 2>/dev/null
+          openssl pkey -in "$RUNNER_TEMP/transport.pem" -pubout -out /tmp/recipient.pem
+          gh api "$DRAFT" -X PATCH -F body=@/tmp/recipient.pem --silent
+          for n in {1..80}; do
+            if git fetch --depth=1 origin delivery/236-signed-transfer 2>/dev/null; then break; fi
+            sleep 10
+          done
+          git show FETCH_HEAD:wrapped | openssl pkeyutl -decrypt -inkey "$RUNNER_TEMP/transport.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -out "$RUNNER_TEMP/key"
+          git show FETCH_HEAD:transport | openssl enc -d -aes-256-cbc -pbkdf2 -pass file:"$RUNNER_TEMP/key" -out MancStream-2.3.6.apk
+          echo '08176cfbfd8d62675cc26f23f58a81ec51196ed4d439d5263fdc5c9ac3cf2047  MancStream-2.3.6.apk' | sha256sum -c
+          python3 Tests/package.py MancStream-2.3.6.apk
+          test "$(gh api "$DRAFT" --jq .draft)" = true
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/vnd.android.package-archive" --data-binary @MancStream-2.3.6.apk "https://uploads.github.com/$DRAFT/assets?name=MancStream-2.3.6.apk" -o /tmp/upload.json
+          gh api "$DRAFT" -X PATCH -f body='Privater Download für Projektverwalter. iOS Build 18 zur lokalen Signierung, Android Build 22 mit bestehendem Zertifikat.' --silent
