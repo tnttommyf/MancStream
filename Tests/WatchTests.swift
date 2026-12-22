@@ -23,7 +23,7 @@ final class WatchTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath:folder.appendingPathComponent("app.js").path))
         web.loadFileURL(folder.appendingPathComponent("index.html"),allowingReadAccessTo:folder)
         await fulfillment(of:[bridge.ready],timeout:100)
-        let result=try await web.callAsyncJavaScript("""
+        let source="""
         if (typeof window.boot!=='function')return [location.href,document.readyState,String(document.scripts.length)]
         window.boot('{}')
         window.restoreWatch('')
@@ -52,7 +52,12 @@ final class WatchTests: XCTestCase {
           if(document.body.dataset.full!==String(i))return ['Missing',String(i)]
         }
         return [hits.join(','),savedCode,savedTime]
-        """,arguments:[:],in:nil,in:.page)
+        """
+        let result:Any = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(source,arguments:[:],in:nil,in:.page) { reply in
+                continuation.resume(with:reply)
+            }
+        }
         let values=try XCTUnwrap(result as? [String])
         XCTAssertEqual(values.first,"3,1")
         XCTAssertEqual(values.dropFirst().first,"492813")
