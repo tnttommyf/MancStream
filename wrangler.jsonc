@@ -9,5 +9,34 @@
       "binding": "LIBRARY",
       "bucket_name": "mancstreamlibrary"
     }
-  ]
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WATCH",
+        "class_name": "WatchRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "watch-v1",
+      "new_sqlite_classes": [
+        "WatchRoom"
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "WATCH_LIMIT",
+      "namespace_id": "237",
+      "simple": {
+        "limit": 12,
+        "period": 60
+      }
+    }
+  ],
+  "assets": {
+    "directory": "./artwork"
+  }
 }
