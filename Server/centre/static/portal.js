@@ -142,12 +142,59 @@ function audioImport(parent){
   btn(t('Cancel','Abbrechen'),()=>box.replaceChildren(),box)
  })
 }
+function deviceLabel(code){return code.match(/.{4}/g).join('-')}
+async function waitForAccess(){
+ const note=el('p',t('Checking device…','Gerät wird geprüft …'))
+ let current
+ async function poll(){
+  if(!note.isConnected)return
+  let delay=5000
+  try{
+   if(document.visibilityState!=='hidden'){
+    const {ready,code}=await api('pair',{})
+    if(!note.isConnected)return
+    if(ready)return load()
+    if(current&&current!==code){
+     note.textContent=t('Allow cookies for library access.','Für den Bibliothekszugriff müssen Cookies erlaubt sein.')
+     return
+    }
+    current=code
+    note.textContent=t('Waiting for owner approval · Device ','Warte auf Freigabe durch die Inhaberin · Gerät ')+deviceLabel(code)
+   }
+  }catch{
+   note.textContent=t('Connection interrupted. Retrying…','Verbindung unterbrochen. Neuer Versuch …')
+   delay=20000
+  }
+  setTimeout(poll,delay)
+ }
+ await poll()
+}
+async function manageDevices(panel){
+ const input=field(t('Device ID','Gerätekennung'),'text',panel)
+ const list=el('div','',panel)
+ async function refresh(){
+  const devices=await api('devices')
+  list.replaceChildren()
+  for(const code of devices){
+   const row=el('p',deviceLabel(code),list)
+   btn(t('Revoke','Entziehen'),async()=>{
+    await api('devices',{code,enable:false})
+    await refresh()
+   },row)
+  }
+ }
+ btn(t('Authorize device','Gerät freigeben'),async()=>{
+  const code=input.value.toLowerCase().replace(/[-\s]/g,'')
+  if(!/^[a-f0-9]{20}$/.test(code))throw Error(t('Check device ID','Gerätekennung prüfen'))
+  await api('devices',{code,enable:true})
+  input.value=''
+  await refresh()
+ },panel)
+ await refresh()
+}
 function login(){
  main.replaceChildren()
- if(shelfPage){
-  el('p',t('Open Settings → Library access to connect your private library.','Öffne Einstellungen → Bibliothekszugang, um deine private Bibliothek zu verbinden.'))
-  return
- }
+ if(shelfPage&&window.r2Portal)return waitForAccess()
  if(inAudioApp||inBookApp){
   const access=el('details')
   const summary=el('summary',t('Import','Importieren'),access);summary.className='button';summary.style.cssText='display:block;text-align:center;margin:14px 0;color:var(--accent)'
@@ -251,7 +298,7 @@ async function load(verified){
     catch(e){box.checked=!box.checked;box.disabled=false;throw e}
    })
   }
-  if(accessPage){shared.open=true;return}
+  if(accessPage){shared.open=true;if(window.r2Portal)await manageDevices(shared);return}
   }
   if(!inAudioApp&&!inBookApp){
   const panel=el('details');el('summary',t('Import','Importieren'),panel)
@@ -282,6 +329,21 @@ async function load(verified){
   }
  }
  render()
+ if(shelfPage&&lib.guest&&window.r2Portal){
+  async function sync(){
+   if(!list.isConnected)return
+   if(document.visibilityState!=='hidden'){
+    try{
+     const fresh=await api('library')
+     if(!list.isConnected)return
+     if(fresh.owner)return load()
+     if(JSON.stringify(fresh.books)!==JSON.stringify(lib.books)){lib=fresh;render()}
+    }catch(e){if(list.isConnected&&e.code===401)return login()}
+   }
+   setTimeout(sync,60000)
+  }
+  setTimeout(sync,60000)
+ }
 }
 async function upload(files,book='',group='',parent=main){
  const meter=el('progress','',parent);meter.max=1

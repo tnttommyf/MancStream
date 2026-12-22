@@ -79,9 +79,9 @@ async function route(req,env){
  const [role,who,until,sig]=token.split('.')
  const valid=+until>Date.now()&&eq(sig,await sign([role,who,until].join('.')))
  const owner=valid&&role==='owner'
- async function cookie(role,user,age){
+ async function cookie(role,user,age,value=true){
   const payload=[role,user,Date.now()+age*1000].join('.')
-  const r=json(true)
+  const r=json(value)
   r.headers.set('Set-Cookie','__Host-ms='+payload+'.'+await sign(payload)+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+age)
   return r
  }
@@ -96,7 +96,32 @@ async function route(req,env){
   return cookie('reader',valid?who:id(),7776000)
  }
  if(post&&path==='/api/logout')return cookie('none','none',0)
+ // The displayed fingerprint cannot be used as a login credential.
+ const fingerprint=user=>sign('reader-device:'+user).then(v=>v.slice(0,20))
+ const grants='v1/reader-devices'
+ if(post&&path==='/api/pair'){
+  if(valid&&role!=='paired')return json({ready:true})
+  const user=valid?who:id()
+  const code=await fingerprint(user)
+  const ready=valid&&(await read(bucket,grants,[])).includes(code)
+  return valid?json({code,ready}):cookie('paired',user,34560000,{code,ready:false})
+ }
+ if(path==='/api/devices'){
+  check(owner,403)
+  if(!post)return json(await read(bucket,grants,[]))
+  const {code,enable}=await req.json()
+  check(typeof code==='string'&&/^[a-f0-9]{20}$/.test(code)&&typeof enable==='boolean')
+  const obj=await bucket.get(grants)
+  const devices=new Set(obj?await obj.json():[])
+  if(enable)devices.add(code)
+  else devices.delete(code)
+  check(devices.size<=100)
+  const onlyIf=obj?{etagMatches:obj.etag}:{etagDoesNotMatch:'*'}
+  check(await bucket.put(grants,JSON.stringify([...devices]),{onlyIf}),409)
+  return json(true)
+ }
  check(valid,401)
+ if(role==='paired')check((await read(bucket,grants,[])).includes(await fingerprint(who)),401)
  const [,,op,bid]=path.split('/')
  if(post&&op!=='progress')check(owner,403)
  if(post&&op==='upload')return upload(req,bucket,bid,u)
@@ -113,8 +138,9 @@ async function route(req,env){
  }
  if(!post&&op==='library'){
   const progress=await read(bucket,'v1/progress/'+who,{})
-  return json({owner,guest:!owner,name:owner?'owner':'',users:[],readers:[],address:owner?u.origin+'#'+await sign('library-read-v1'):undefined,
-    books:books.map(b=>({...b,files:b.files.map(({source,etag,...f})=>f),data:{},grants:[],...progress[b.id]}))})
+  const catalog={owner,guest:!owner,name:owner?'owner':'',users:[],readers:[],address:owner?u.origin+'#'+await sign('library-read-v1'):undefined,
+    books:books.map(b=>({...b,files:b.files.map(({source,etag,...f})=>f),data:{},grants:[],...progress[b.id]}))}
+  return role==='paired'&&+until-Date.now()<25920000000?cookie(role,who,34560000,catalog):json(catalog)
  }
  if(!post&&op==='file'){
   const file=books.flatMap(b=>b.files).find(f=>f.id===bid)

@@ -23,7 +23,7 @@ const mf=new Miniflare({modules:true,script:fs.readFileSync(__dirname+'/dist/sta
  const url=area=>'https://localhost/'+area+'?lang=de&app=1&cover=2&inline=list'
  const account='https://localhost/audio?lang=de&app=1&inline=access'
  const p=await browser(url('books'))
- await p.getByText('Öffne Einstellungen',{exact:false}).waitFor()
+ await p.getByText('Warte auf Freigabe',{exact:false}).waitFor()
  assert.equal(await p.locator('input[type=password]').count(),0)
  await p.goto(account)
  await p.getByText('Inhaberanmeldung',{exact:true}).click()
@@ -56,6 +56,16 @@ const mf=new Miniflare({modules:true,script:fs.readFileSync(__dirname+'/dist/sta
   await p.getByText('2 / 2',{exact:true}).waitFor()
   console.log('PDF rendered in place and changed pages')
  }
+ const lisa=await browser(url('audio'))
+ lisa.setDefaultTimeout(12000)
+ const msg=await lisa.getByText('Warte auf Freigabe',{exact:false}).innerText()
+ await p.goto(account)
+ await p.getByLabel('Gerätekennung').fill(msg.split('Gerät ')[1])
+ await p.getByText('Gerät freigeben',{exact:true}).click()
+ await lisa.locator('.readTitle').first().waitFor()
+ await lisa.goto(url('books'))
+ await lisa.locator('.readTitle').first().waitFor()
+ assert.equal(await lisa.locator('.pencil,input[type=file],.imports').count(),0)
  const g=await browser(account)
  await g.getByText('Mit privater Adresse öffnen').click()
  await g.locator('input[type=password]').last().fill(address)
