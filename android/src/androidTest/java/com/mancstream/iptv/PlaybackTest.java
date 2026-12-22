@@ -56,13 +56,10 @@ public class PlaybackTest {
             waitFor(()->a.isInPictureInPictureMode()&&a.player==original[0]&&a.player.isPlaying()&&a.player.getCurrentPosition()>start[0]+1200);
             // Expand the actual system PiP window, without launching a second Activity.
             android.app.UiAutomation ui=inst.getUiAutomation();
-            android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
-            info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
-            ui.setServiceInfo(info);
-            Thread.sleep(1000);
+            Thread.sleep(1500);
             android.graphics.Rect bounds=new android.graphics.Rect();
-            for(android.view.accessibility.AccessibilityWindowInfo w:ui.getWindows())
-                if(w.isInPictureInPictureMode())w.getBoundsInScreen(bounds);
+            inst.runOnMainSync(()->bounds.set(a.getWindowManager().getCurrentWindowMetrics().getBounds()));
+            android.util.Log.i("MsTest","PiP bounds "+bounds);
             assertFalse("No PiP window",bounds.isEmpty());
             for(int i=0;i<2;i++){
                 try(android.os.ParcelFileDescriptor fd=ui.executeShellCommand("input tap "+bounds.centerX()+" "+bounds.centerY())){
