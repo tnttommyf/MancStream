@@ -90,6 +90,20 @@ metals.push(
  'fbf9f4 b59a64 bdc4cd'
 )
 const upcoming=['Clean Rose Gold','Clean Ice Blue','Clean Black Gold','Clean Neon','Clean Orange Titanium','Clean Diamond Silver','Manchester at Night','Hollywood Cinema','Retro Cinema','Horror Night','New Year’s Eve','Summer Cinema','Easter Edition','Winter Wonderland']
+const fullCovers=[
+ ['Royal Blue','#051835','#d4eaff','#118afa'],
+ ['Golden Luxury','#11100f','#ffda91','#c38737'],
+ ['Lisa’s Sunflower','#041c4c','#ffda56','#197af2']
+]
+function currentCover(){
+ if(Number.isInteger(state.fullCover)&&fullCovers[state.fullCover])return state.fullCover
+ return ['banner','theme','custom','profile','match'].some(k=>state[k]!=null)?-1:0
+}
+function fullPanel(){
+ return '<h2>Full Cover Designs</h2><div class="fullOptions">'+fullCovers.map(([name],i)=>
+  button('<img alt="" src="full-'+i+'.jpg"><span>'+name+(i?'':' · Standard')+'</span>',()=>set('fullCover',i),currentCover()===i?'on':'')
+ ).join('')+'</div><h2>'+t('Previous designs','Bisherige Designs')+'</h2>'
+}
 let sentAccent
 function applyTheme(){
   let [base,accent,glow]=(metals[state.banner]||metals[0]).split(' ').map(v=>'#'+v)
@@ -98,14 +112,21 @@ function applyTheme(){
     accent=/^#[0-9a-f]{6}$/i.test(state.custom)?state.custom:colours[state.theme]||colours[0]
     glow=accent
   }
+  // The native player's accent is always the previous banner accent.
+  const nativeAccent=accent, cover=currentCover()
   const b=document.body
+  if(cover>=0){
+    ;[,base,accent,glow]=fullCovers[cover]
+    b.dataset.full=cover
+    b.style.setProperty('--artwork','url(full-'+cover+'.jpg)')
+  }else delete b.dataset.full
   b.classList.toggle('light',base===profiles['Snow White']||base==='#fbf9f4')
   b.classList.toggle('listing',!!state.listing)
   b.classList.toggle('square',!!state.square)
   for(const [key,value] of Object.entries({base,accent,glow,poster:['86px','112px','146px'][state.size??1]}))b.style.setProperty('--'+key,value)
-  if(sentAccent!==accent){sentAccent=accent;send('accent',accent.slice(1))}
+  if(sentAccent!==nativeAccent){sentAccent=nativeAccent;send('accent',nativeAccent.slice(1))}
 }
-function manual(values){Object.assign(state,values,{match:false});save();draw()}
+function manual(values){delete state.fullCover;Object.assign(state,values,{match:false});save();draw()}
 function appearance(){
   return '<h2>'+t('Accent','Akzent')+'</h2><div class="choices">'+Object.entries(accents).map(([name,c])=>button('<i style="background:'+c+'"></i>'+(name==='Original Turquoise'?t(name,'Original Türkis'):name),()=>manual({custom:c}),state.custom===c?'on':'')).join('')+'</div>'+
     '<label>'+t('Custom colour','Eigene Farbe')+'<input id="custom" type="color" value="'+document.body.style.getPropertyValue('--accent')+'"></label>'+
@@ -113,9 +134,9 @@ function appearance(){
     '<h2>Cover</h2>'+[t('Small','Klein'),t('Medium','Mittel'),t('Large','Groß')].map((s,i)=>button(s,()=>set('size',i),(state.size??1)===i?'on':'')).join('')+
     button(state.listing?t('List','Liste'):t('Tiles','Kacheln'),()=>set('listing',!state.listing))+
     button(state.square?t('Square','Eckig'):t('Rounded','Abgerundet'),()=>set('square',!state.square))+
-    button(t('Restore defaults','Standarddesign wiederherstellen'),()=>{for(const k of ['match','profile','banner','custom','theme','size','listing','square'])delete state[k];save();draw()},'wide')
+    button(t('Restore defaults','Standarddesign wiederherstellen'),()=>{for(const k of ['fullCover','match','profile','banner','custom','theme','size','listing','square'])delete state[k];save();draw()},'wide')
 }
-document.addEventListener('input',e=>{if(e.target.id==='custom'){state.match=false;state.custom=e.target.value;applyTheme();save()}})
+document.addEventListener('input',e=>{if(e.target.id==='custom'){delete state.fullCover;state.match=false;state.custom=e.target.value;applyTheme();save()}})
 document.addEventListener('change',e=>{if(e.target.id==='custom')draw()})
 
 function designPanel(){
@@ -126,16 +147,16 @@ function designPanel(){
     const label=(selected===i?'✓ ':'')+designName(file)
     return button(bannerImage(i)+'<span>'+label+'</span>',()=>{
       if(state.match!==false){state.match=true;state.theme=matches[i]}
-      set('banner',i)
+      delete state.fullCover;set('banner',i)
     },selected===i?'on':'')
   }
   const slots=banners.map((_,i)=>i)
   const clean=slots.filter(i=>banners[i].slice(3).startsWith('Clean '))
   const regular=slots.filter(i=>i<22&&!retiredSlots.has(i+1)&&!clean.includes(i))
-  return bannerImage(selected,'featured')+'<h2>'+t('Metallic colours','Metallic-Farben')+'</h2>'+
+  return fullPanel()+bannerImage(selected,'featured')+'<h2>'+t('Metallic colours','Metallic-Farben')+'</h2>'+
     '<div class="grid swatches">'+colours.map((c,i)=>button('<span style="--swatch:'+c+'">'+((state.theme||0)===i?'✓':i+1)+'</span>',()=>manual({theme:i,custom:null}),(state.theme||0)===i?'on':'')).join('')+'</div>'+
     button(t('Match colours to design','Farben an Design anpassen')+' · '+(state.match===false?t('Off','Aus'):t('On','An')),()=>{
-      state.match=state.match===false
+      delete state.fullCover;state.match=state.match===false
       if(state.match)state.theme=matches[selected]
       save();draw()
     },'wide')+appearance()+'<h2>Designs</h2><div class="grid banners"><div class="clean">'+clean.map(card).join('')+'</div>'+
@@ -145,7 +166,7 @@ function topBar(){
   const count=state.notes.filter(n=>!n.read).length
   const label=t('Notifications','Mitteilungen')
   return '<header>'+(stack.length?button('‹ '+t('Back','Zurück'),backPage):button(icon('bars')+'<span class="sr">'+tabs()[3]+'</span>',()=>go('menu')))+
-    button('<img class="brand" alt="MancStream" src="logo.jpg">',()=>go('Home',null,true),'brandButton')+
+    button(currentCover()>=0?'<span class="fullLogo">Manc<span>Stream</span></span>':'<img class="brand" alt="MancStream" src="logo.jpg">',()=>go('Home',null,true),'brandButton')+
     button('',()=>send('cancelSleep')).replace('<button ','<button hidden id="clock" ')+
     '<div class="line">'+button(icon('bell')+'<span class="sr">'+label+'</span>'+(count?'<sup>'+count+'</sup>':''),()=>go('notes'))+
     button(icon('menu')+'<span class="sr">'+tabs()[3]+'</span>',()=>go('menu',null,true))+'</div></header>'

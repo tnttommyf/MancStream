@@ -157,7 +157,7 @@ function home(){
   }
   const {m,s,l}=homeIndex
   const h=historyOf(items)
-  return bannerImage(state.banner,'featured')+picker()+
+  return (currentCover()>=0?'':bannerImage(state.banner,'featured'))+picker()+
     searchBox()+'<div id="browse">'+
     mediaMenu()+
     shelf(t('Continue Watching','Weiterschauen'),h.filter(canResume),false,true)+

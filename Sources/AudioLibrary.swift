@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import AuthenticationServices
 
 // Isolate the hosted library and its cookies from the local IPTV message bridge.
 struct AudioLibrary: View, Identifiable {
@@ -8,7 +9,7 @@ struct AudioLibrary: View, Identifiable {
     @Environment(\.dismiss) private var dismiss
     static func allowed(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == "mancstream.tnttommy-f.workers.dev" &&
-        url.port == nil && url.user == nil && ["/audio", "/books"].contains(url.path)
+        url.port == nil && url.user == nil && ["/audio", "/books", "/youtube"].contains(url.path)
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -25,9 +26,64 @@ struct AudioLibrary: View, Identifiable {
 
 private struct AudioPortal: UIViewRepresentable {
     let url: URL
-    final class Guard: NSObject, WKNavigationDelegate, WKUIDelegate {
+    @MainActor final class Guard: NSObject, WKNavigationDelegate, WKUIDelegate, ASWebAuthenticationPresentationContextProviding, WKDownloadDelegate {
+        private var login: ASWebAuthenticationSession?
+        private weak var browser: WKWebView?
+        private var downloads = [ObjectIdentifier:URL]()
+        func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+            browser?.window ?? ASPresentationAnchor()
+        }
+        func authenticate(_ url: URL, in web: WKWebView) {
+            guard login == nil else { return }
+            browser = web
+            let session = ASWebAuthenticationSession(url:url,callbackURLScheme:"mancstreamyt") { [weak self,weak web] callback,_ in
+                DispatchQueue.main.async {
+                    self?.login = nil
+                    guard web?.url?.path == "/youtube" else { return }
+                    web?.callAsyncJavaScript("return window.youtubeReturn(result)",arguments:["result":callback?.absoluteString ?? ""],in:nil,in:.page,completionHandler:nil)
+                }
+            }
+            session.presentationContextProvider = self
+            login = session
+            if !session.start() { login=nil; web.evaluateJavaScript("window.youtubeReturn('')") }
+        }
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            browser=webView
+            download.delegate=self
+        }
+        func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+            let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            do {
+                try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+                let file=folder.appendingPathComponent((suggestedFilename as NSString).lastPathComponent)
+                downloads[ObjectIdentifier(download)]=file
+                completionHandler(file)
+            } catch {completionHandler(nil)}
+        }
+        func downloadDidFinish(_ download: WKDownload) {
+            guard let file=downloads.removeValue(forKey:ObjectIdentifier(download)),var host=browser?.window?.rootViewController else {return}
+            while let next=host.presentedViewController { host=next }
+            host.present(UIDocumentPickerViewController(forExporting:[file],asCopy:true),animated:true)
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if let url=action.request.url, url.scheme=="https", url.port==nil {
+                if webView.url?.path=="/youtube" {
+                    if action.targetFrame?.isMainFrame==false && ["www.youtube-nocookie.com","www.youtube.com"].contains(url.host ?? "") {
+                        decisionHandler(.allow);return
+                    }
+                    if action.sourceFrame.isMainFrame && url.host=="accounts.google.com" && url.path=="/o/oauth2/v2/auth" {
+                        decisionHandler(.cancel);authenticate(url,in:webView);return
+                    }
+                    if action.navigationType == .linkActivated && ["www.youtube.com","youtu.be"].contains(url.host ?? "") {
+                        decisionHandler(.cancel);UIApplication.shared.open(url);return
+                    }
+                }
+                if webView.url?.path=="/audio" && url.host==webView.url?.host && url.path.hasPrefix("/api/file/") && url.query=="download=1" {
+                    decisionHandler(.download);return
+                }
+            }
             decisionHandler(action.request.url.map(AudioLibrary.allowed) == true ? .allow : .cancel)
         }
         func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,

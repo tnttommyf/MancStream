@@ -68,27 +68,6 @@ window.mancModules=(()=>{
  }
  function pageFor(k){
    if(k==='radio')return radio()
-   const publicService=k==='youtube'
-   if(publicService){
-     const name='YouTube'
-     const login='https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F'
-     const base='https://mancstream.tnttommy-f.workers.dev'
-     const url=new URL('/'+k,base)
-     url.searchParams.set('lang',state.de?'de':'en')
-     for(const key of ['accent','base','glow'])url.searchParams.set(key,document.body.style.getPropertyValue('--'+key))
-     const connect=button(t('Connect to MancStream','Mit MancStream verbinden'),()=>send('mediaLink',url.href),'wide metal')
-     setTimeout(async()=>{
-       const slot=document.getElementById('connect-'+k)
-       if(!slot)return
-       try{
-         const r=await fetch(base+'/providers/'+k,{credentials:'omit',cache:'no-store'})
-         if(r.ok&&(await r.json()).enabled)slot.innerHTML=connect
-       }catch{}
-     },0)
-     return button(t('Sign in to ','Bei ')+name+t('',' anmelden'),()=>send('mediaLink',login),'wide metal')+
-       button(t('Open ','')+name+t('',' öffnen'),()=>send('mediaLink','https://www.youtube.com/'),'wide metal')+
-       '<p>'+t('Sign in directly with the provider. This does not link your account to MancStream.','Die Anmeldung erfolgt beim Anbieter. Dein Konto wird dadurch noch nicht mit MancStream verknüpft.')+'</p><div id="connect-'+k+'"></div>'
-   }
    return '<h2>'+t('Private MancStream server','Privater MancStream-Server')+'</h2><p>'+t('Enter the private server address once. No reader account needed.','Einmal die private Serveradresse eintragen. Für Bücher ist kein Leserkonto nötig.')+'</p>'+
      '<input type="password" autocomplete="off" id="mediaHost" placeholder="https://" value="'+esc((state.mediaOrigin||'')+(state.libraryFragment||''))+'">'+
      '<label><input id="extraMetadata" type="checkbox" style="width:auto;vertical-align:middle" '+(state.mediaMetadata?'checked':'')+'>'+t('Send titles and descriptions to this server for German metadata','Titel und Beschreibungen für deutsche Metadaten an diesen Server senden')+'</label>'+

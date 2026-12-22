@@ -161,3 +161,26 @@ main[data-page=Home]>.artFrame{width:calc(100% + 26px);margin:0 -13px 10px}
 #stations .station{display:flex;align-items:center;gap:10px;flex:1;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .station img{width:42px;height:42px;object-fit:contain;flex:none}
 #radioControls{position:sticky;top:0;z-index:3;background:var(--surface);border-radius:16px;padding:8px}
+
+.fullOptions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.fullOptions button{padding:4px;display:grid;grid-template-rows:auto 3em;font-size:12px;align-items:center}
+.fullOptions img{width:100%;border-radius:11px}
+.fullOptions button.on{outline:2px solid var(--accent)}
+body[data-full]{background:#020815;isolation:isolate;--rim:#a4d8ff;--shine:#f8cc72;--glass:#042a61}
+body[data-full="1"]{--rim:#edc482;--shine:#ffdf91;--glass:#1f1b18}
+body[data-full="2"]{--rim:#edbd51;--shine:#ffce37;--glass:#073574}
+body[data-full]::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;background:linear-gradient(#0002,#0004 27%,#0001 68%,#0004),var(--artwork) center/100% 100% no-repeat}
+[data-full] :is(h1,h2,.tile,.fullLogo){text-shadow:0 2px 4px #000,0 1px 9px #000}
+[data-full] :is(h1,h2){color:var(--accent)}
+.fullLogo{font:italic 700 clamp(17px,5.4vw,27px) Georgia,serif;color:#fff;letter-spacing:-.7px}
+.fullLogo span{color:var(--accent)}
+[data-full="0"] .fullLogo span{color:#56c5ff}
+[data-full] :is(button:not(.tile,.brandButton,.link,nav button),input,select,.resume-menu,nav){
+ border:1px solid var(--rim);background:linear-gradient(170deg,#ffffff38,transparent 30%,#0005 72%,#ffffff18),linear-gradient(var(--glass),var(--surface));
+ box-shadow:inset 0 1px 2px #fff9,inset 0 -2px 6px #000a,0 3px 7px #000b}
+[data-full] .mediaMenu button.metal{border-radius:17px;box-shadow:inset 0 2px 3px #fffd,inset 0 -3px 6px var(--glow),0 0 9px var(--glow);color:white}
+[data-full] .mediaMenu svg,[data-full] header svg,[data-full] nav svg{color:var(--accent);filter:drop-shadow(0 1px 2px black)}
+[data-full] nav{border-radius:18px 18px 0 0}
+[data-full] nav button.on svg,[data-full] nav button.on{color:var(--shine)}
+[data-full] .cover{outline:1px solid var(--rim);outline-offset:-1px}
+[data-full] .mediaMenu{padding-block:10px}

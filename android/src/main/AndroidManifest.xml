@@ -9,6 +9,14 @@
   <service android:name=".AudioService" android:foregroundServiceType="mediaPlayback" android:stopWithTask="true" android:exported="false"/>
   <service android:name=".RadioService" android:foregroundServiceType="mediaPlayback" android:exported="false"/>
   <receiver android:name=".Reminder" android:exported="false"/>
+  <activity android:name=".YoutubeReturn" android:exported="true" android:noHistory="true" android:theme="@android:style/Theme.NoDisplay">
+   <intent-filter>
+    <action android:name="android.intent.action.VIEW"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <category android:name="android.intent.category.BROWSABLE"/>
+    <data android:scheme="mancstreamyt" android:host="callback"/>
+   </intent-filter>
+  </activity>
   <activity android:name=".AudioLibraryActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"/>
   <activity android:name=".MainActivity" android:exported="true" android:supportsPictureInPicture="true" android:screenOrientation="user" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
    <intent-filter>
