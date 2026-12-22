@@ -1,0 +1,75 @@
+name: iOS 236 Intel
+on:
+  push:
+    branches: [delivery/ios236-intel]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - run: xcodegen generate
+      - name: Validate playlist parser
+        run: |
+          swiftc Sources/Playlist.swift Sources/SleepCountdown.swift Tests/ParserSmoke.swift -o /tmp/parser-smoke
+          /tmp/parser-smoke
+      - name: Verify native Xtream import on port 8080
+        run: |
+          python3 Tests/xtream_server.py &
+          trap 'kill $!' EXIT
+          swiftc Sources/Source.swift Sources/Playlist.swift Sources/Xtream.swift Tests/XtreamSmoke.swift -o /tmp/xc-smoke
+          /tmp/xc-smoke
+      - name: Compile unsigned iPhone app
+        run: xcodebuild -project MancStream.xcodeproj -scheme MancStream -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MancStream.app Payload/
+          zip -qr MancStream-2.3.6.ipa Payload
+          unzip -t MancStream-2.3.6.ipa
+          python3 Tests/package.py MancStream-2.3.6.ipa
+          zip -q MancStream-iPhone-2.3.6.zip MancStream-2.3.6.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MancStream-IPA
+          path: |
+            MancStream-2.3.6.ipa
+            MancStream-iPhone-2.3.6.zip
+  compatibility:
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Observe AVPlayer playback clock for synthetic samples
+        run: |
+          python3 Tests/samples.py &
+          trap 'kill $!' EXIT
+          swiftc -parse-as-library Tests/PlaybackSmoke.swift -o /tmp/probe
+          cd Tests/Media
+          /tmp/probe h264.* hevc.* av1.* vp* mpeg* legacy.flv wmv.* tone.* hls.m3u8
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 44
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - name: Exercise internal decoder against range server
+        run: |
+          # Match the simulator to the selected SDK. iOS 18.5 simulator lacks the Swift WebKit overlay.
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
+          export SDK=$(xcrun --sdk iphonesimulator --show-sdk-version | tr . -)
+          cat Tests/simulator.yml >>project.yml
+          xcodegen generate
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys,os; rows=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(rows,key=lambda k:k.endswith("iOS-"+os.environ["SDK"]),reverse=True) if "iOS-26" in k for d in rows[k] if d["name"].startswith("iPhone")))')
+          python3 Tests/samples.py &
+          trap 'kill $!' EXIT
+          set -o pipefail
+          xcodebuild -project MancStream.xcodeproj -scheme DecoderCheck -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test | tee /tmp/playback.log
+          grep 'SYNC_METRIC' /tmp/playback.log | while read -r line; do echo "::notice::$line"; done
