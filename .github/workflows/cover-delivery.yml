@@ -23,7 +23,7 @@ jobs:
           openssl pkey -in "$RUNNER_TEMP/transport.pem" -pubout -out /tmp/recipient.pem
           gh api "$DRAFT" -X PATCH -F body=@/tmp/recipient.pem --silent
           for n in {1..80}; do
-            if git fetch --depth=1 origin delivery/cover233-transfer 2>/dev/null; then break; fi
+            if git fetch --depth=1 origin delivery/cover233-transfer2 2>/dev/null; then break; fi
             sleep 10
           done
           git show FETCH_HEAD:wrapped | openssl pkeyutl -decrypt -inkey "$RUNNER_TEMP/transport.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -out "$RUNNER_TEMP/key"
@@ -31,5 +31,5 @@ jobs:
           echo '12da8ff9477ab28151224e48185869cd4a0b22b5fec664e604f7dfa559b10639  MancStream-2.3.3.apk' | sha256sum -c
           python3 Tests/package.py MancStream-2.3.3.apk
           test "$(gh api "$DRAFT" --jq .draft)" = true
-          gh release upload cover233-ios15-android19 MancStream-2.3.3.apk
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/vnd.android.package-archive" --data-binary @MancStream-2.3.3.apk "https://uploads.github.com/$DRAFT/assets?name=MancStream-2.3.3.apk" -o /tmp/upload.json
           gh api "$DRAFT" -X PATCH -f body='Privater Download für Projektverwalter. iOS Build 15 zur lokalen Signierung, Android Build 19 mit bestehendem Zertifikat. Google-Konfiguration erforderlich.' --silent
