@@ -5,10 +5,12 @@ const assert=require('node:assert/strict')
  try{
  const p=await b.newPage({viewport:{width:375,height:812}})
  p.setDefaultTimeout(3000)
+ const iosWeb=process.env.IOS_COVER_WEB
+ const count=iosWeb?16:11
  const errors=[]
  p.on('pageerror',e=>errors.push(e.message))
  await p.addInitScript(()=>{window.calls=[];window.Native={post(s){calls.push(JSON.parse(s))}}})
- await p.route('http://localhost/**',route=>route.fulfill({path:'Web/'+decodeURIComponent(new URL(route.request().url()).pathname.slice(1))}))
+ await p.route('http://localhost/**',route=>route.fulfill({path:(iosWeb||'Web')+'/'+decodeURIComponent(new URL(route.request().url()).pathname.slice(1))}))
  await p.goto('http://localhost/index.html')
  await p.evaluate(()=>{
    boot('{}')
@@ -30,9 +32,10 @@ const assert=require('node:assert/strict')
  const start=await accents()
  for(const width of [360,390,430]){
   await p.setViewportSize({width,height:780})
-  for(const i of [0,1,2,3,4,5,6,7,8,9,10]){
+  for(let i=0;i<count;i++){
    await p.evaluate(()=>go('settings',1))
-   assert.equal(await p.locator('.fullOptions button').count(),11)
+   assert.equal(await p.locator('.fullOptions button').count(),count)
+   if(i>=11)assert.ok((await p.locator('.fullOptions button').nth(i).innerText()).includes(['Electric Pink','Turquoise Purple','Emerald Chrome','Copper Luxury','Black Platinum'][i-11]))
    const choice=p.locator('.fullOptions button').nth(i)
    await choice.locator('img').evaluate(img=>img.decode())
    await choice.click()
@@ -47,6 +50,7 @@ const assert=require('node:assert/strict')
    assert.equal(await p.evaluate(()=>state.fullCover),i)
    assert.equal(await p.evaluate(()=>getComputedStyle(document.body,'::before').position),'fixed')
    assert.equal(await p.evaluate(()=>document.body.scrollWidth<=innerWidth),true)
+   if(i>=11)assert.equal(await p.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--rim').trim()),['#ffce66','#9ffbff','#cce8f0','#f9b37c','#dfe4ee'][i-11])
    assert.equal(await p.locator('.mediaMenu button').count(),7)
    assert.equal(await p.locator('.fullLogo').count(),1)
    await p.locator('#query').fill('Eden')
@@ -71,6 +75,6 @@ const assert=require('node:assert/strict')
  }
  assert.equal(await accents(),start)
  assert.deepEqual(errors,[])
- console.log('Eleven designs × three widths passed, native accent unchanged')
+ console.log(count,'designs × three widths passed, native accent unchanged')
  }finally{await b.close()}
 })()

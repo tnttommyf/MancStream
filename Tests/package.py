@@ -41,8 +41,17 @@ def verify(file):
             for px in (108,162,216,324,432):
                 assert px.to_bytes(4,"big")*2 in sizes,px
         for path in Path('Web').rglob('*'):
-            if path.is_file() and package.read(assets+path.relative_to('Web').as_posix()) != path.read_bytes():
+            if not path.is_file(): continue
+            expected=path.read_bytes()
+            if ios and path.name in ('design.js','style.css'):
+                expected+=(Path('iOSMetallic')/path.name).read_bytes()
+            if package.read(assets+path.relative_to('Web').as_posix()) != expected:
                 raise ValueError(f'Packaged content differs from {path}')
+        if ios:
+            for n in range(11,16):
+                name=f'full-{n}.jpg'
+                assert package.read(assets+name)==(Path('iOSMetallic')/name).read_bytes()
+            assert package.read(assets+'metallic.css')==Path('iOSMetallic/style.css').read_bytes()
     print(file.name, hashlib.sha256(file.read_bytes()).hexdigest())
 
 

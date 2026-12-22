@@ -100,6 +100,27 @@ struct AudioPortal: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        // The translucent embedded shelves already have the main artwork behind them.
+        if AudioLibrary.allowed(url),
+           let value = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="cover"})?.value,
+           let cover = Int(value), (11...15).contains(cover),
+           let web = Bundle.main.resourceURL?.appendingPathComponent("Web"),
+           var css = try? String(contentsOf:web.appendingPathComponent("metallic.css"),encoding:.utf8) {
+            if url.path == "/youtube", let data = try? Data(contentsOf:web.appendingPathComponent("full-\(cover).jpg")) {
+                css += "body[data-full]{--artwork:url(data:image/jpeg;base64,\(data.base64EncodedString()))}"
+            }
+            if let encoded = try? JSONEncoder().encode(css), let literal = String(data:encoded,encoding:.utf8) {
+                let source = """
+                if(location.origin==='https://mancstream.tnttommy-f.workers.dev'){
+                  document.body.dataset.full='\(cover)'
+                  const style=document.createElement('style')
+                  style.textContent=\(literal)
+                  document.head.appendChild(style)
+                }
+                """
+                config.userContentController.addUserScript(WKUserScript(source:source,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
+            }
+        }
         let browser = WKWebView(frame:.zero,configuration:config)
         if url.path != "/youtube" {
             browser.isOpaque=false

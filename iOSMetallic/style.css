@@ -1,0 +1,6 @@
+
+body[data-full="11"]{--rim:#ffce66;--shine:#fff4b6;--glass:#820243df;--glassTop:#ec2387;--glow:#fa248e;--flare:radial-gradient(ellipse at 82% 0%,#ffe39bc4,transparent 30%);--tint:#ffbc4929}
+body[data-full="12"]{--rim:#9ffbff;--shine:#eccbff;--glass:#3c1877d9;--glassTop:#07888c;--glow:#ae68ff;--flare:radial-gradient(ellipse at 16% 0%,#64fff5ac,transparent 35%),radial-gradient(ellipse at 89% 3%,#cb94ffac,transparent 38%);--tint:#19ead85a}
+body[data-full="13"]{--rim:#cce8f0;--shine:#fff;--glass:#014a34e8;--glassTop:#0b8963;--glow:#14b389;--flare:radial-gradient(ellipse at 78% 0%,#f0ffffba,transparent 31%);--tint:#66ffbe29}
+body[data-full="14"]{--rim:#f9b37c;--shine:#ffdfbe;--glass:#572712ed;--glassTop:#aa572b;--glow:#d38349;--flare:radial-gradient(ellipse at 24% 0%,#ffddb5bf,transparent 30%);--tint:#eb873034}
+body[data-full="15"]{--rim:#dfe4ee;--shine:#fff;--glass:#0b0c11ec;--glassTop:#484d58;--glow:#9caac0;--flare:radial-gradient(ellipse at 77% 0%,#ffffffcc,transparent 32%);--tint:#e9efff2b}

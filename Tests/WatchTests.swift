@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 import WebKit
 
@@ -5,6 +6,7 @@ final class WatchTests: XCTestCase {
     @MainActor final class Bridge: NSObject, WKScriptMessageHandler {
         let ready = XCTestExpectation(description:"iOS Watch script loaded")
         func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage) {
+            print("Watch bridge", (message.body as? [String:Any])?["op"] as? String ?? "unknown")
             if (message.body as? [String:Any])?["op"] as? String == "watchRestore" { ready.fulfill() }
         }
     }
@@ -15,9 +17,14 @@ final class WatchTests: XCTestCase {
         web.configuration.userContentController.add(bridge,name:"native")
         web.configuration.userContentController.addUserScript(WKUserScript(source:script,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
         let folder=Bundle.main.resourceURL!.appendingPathComponent("Web")
+        let window=try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first)
+        window.addSubview(web)
+        defer { web.removeFromSuperview() }
+        XCTAssertTrue(FileManager.default.fileExists(atPath:folder.appendingPathComponent("app.js").path))
         web.loadFileURL(folder.appendingPathComponent("index.html"),allowingReadAccessTo:folder)
-        await fulfillment(of:[bridge.ready],timeout:30)
+        await fulfillment(of:[bridge.ready],timeout:100)
         let result=try await web.callAsyncJavaScript("""
+        if (typeof window.boot!=='function')return [location.href,document.readyState,String(document.scripts.length)]
         window.boot('{}')
         window.restoreWatch('')
         const movie=(id,name)=>({id,name,kind:'movies',group:'Film',meta:{}})
@@ -31,7 +38,20 @@ final class WatchTests: XCTestCase {
         const hits=Array.from(document.querySelectorAll('#watchTitle option')).slice(1).map(o=>o.value)
         window.restoreWatch(JSON.stringify({code:'492813',source:'inactive',until:Date.now()+420000}))
         await Promise.resolve()
-        return [hits.join(','),document.querySelector('#invite').value,document.querySelector('#watchTime').textContent]
+        const savedTime=document.querySelector('#watchTime').textContent
+        const savedCode=document.querySelector('#invite').value
+        window.restoreWatch('')
+        go('settings',1)
+        const buttons=document.querySelectorAll('.fullOptions button')
+        if(buttons.length!==16)return ['Bad count',String(buttons.length)]
+        for(let i=11;i<16;i++){
+          const choice=document.querySelectorAll('.fullOptions button')[i]
+          choice.scrollIntoView();choice.querySelector('img').loading='eager'
+          await choice.querySelector('img').decode()
+          choice.click()
+          if(document.body.dataset.full!==String(i))return ['Missing',String(i)]
+        }
+        return [hits.join(','),savedCode,savedTime]
         """,arguments:[:],in:nil,in:.page)
         let values=try XCTUnwrap(result as? [String])
         XCTAssertEqual(values.first,"3,1")

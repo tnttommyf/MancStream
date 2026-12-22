@@ -25,6 +25,10 @@ targets:
       - path: Web
         type: folder
         buildPhase: resources
+    postBuildScripts:
+      - name: Include iPhone metallic covers
+        script: sh "$SRCROOT/Scripts/ios-metallic.sh"
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mancstream.iptv
