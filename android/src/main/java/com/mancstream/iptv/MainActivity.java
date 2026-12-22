@@ -96,7 +96,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         js("window.sleepChange("+value+")");
         checkClock();
     }
-    @Override protected void onResume(){super.onResume();checkClock();}
+    @Override protected void onResume(){super.onResume();checkClock();refreshVideoPolicy();}
     void measure(boolean running){
         long now=android.os.SystemClock.elapsedRealtime();
         if(startedAt>0&&now>startedAt)js("window.listened("+JSONObject.quote(current)+","+(now-startedAt)/1000.0+","+System.currentTimeMillis()+")");
@@ -1018,6 +1018,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     surface.findViewById(androidx.media3.ui.R.id.exo_shutter).setVisibility(View.INVISIBLE);
                     if(resumeMs>0)mp.seekTo(resumeMs,android.media.MediaPlayer.SEEK_CLOSEST_SYNC);
                     if(wantPlay){mp.start();measure(true);}
+                    refreshVideoPolicy();
                     loadingBox.setVisibility(View.GONE);reveal();
                 }catch(RuntimeException e){platformFailure();}
             });
@@ -1061,7 +1062,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private void togglePlay(){
         if(platform==null){if(player.getPlayWhenReady())player.pause();else player.play();return;}
         wantPlay=!wantPlay;
-        if(prepared)try{if(wantPlay)platform.start();else platform.pause();measure(wantPlay);}
+        if(prepared)try{if(wantPlay)platform.start();else platform.pause();measure(wantPlay);refreshVideoPolicy();}
         catch(IllegalStateException e){platformFailure();}
     }
     private TextView clockButton;
@@ -1414,6 +1415,11 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         video.post(this::layoutPlayer);
         final ExoPlayer owner=player;
         player.addListener(new Player.Listener(){
+            @Override public void onEvents(Player source,Player.Events events){
+                if(player==owner && platform==null && events.containsAny(
+                        Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED))refreshVideoPolicy();
+            }
             @Override public void onIsPlayingChanged(boolean running){if(player==owner&&platform==null){stableSince=running?SystemClock.elapsedRealtime():0;measure(running);}}
             public void onPlaybackStateChanged(int state){
                 if(player!=owner||platform!=null)return;
@@ -1459,6 +1465,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         js("window.progress("+JSONObject.quote(current)+","+position()/1000+","+Math.max(0,duration()/1000)+","+ended+")");
     }
     void stopVideo(boolean end){
+        videoPolicy(false);
         handler.removeCallbacks(tick);handler.removeCallbacks(hideHud);measure(false);hud=null;
         mediaGeneration++;stations.clear();displayed.clear();stationPanel=null;stationNotice=null;libraryPanel=null;surface=null;clockButton=null;
         castRequested=false;
@@ -1469,7 +1476,39 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(!destroyed&&!isFinishing()&&player!=null&&getPackageManager().hasSystemFeature("android.software.picture_in_picture"))
             try{enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new android.util.Rational(16,9)).build());}catch(IllegalStateException|IllegalArgumentException|SecurityException ignored){}
     }
-    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();pip();}
+    private boolean automaticPip;
+    private void refreshVideoPolicy(){
+        boolean active=player!=null && !destroyed && !isFinishing() &&
+            (platform!=null ? prepared && wantPlay :
+             player.isPlaying() || (player.getPlayWhenReady() && player.getPlaybackState()==Player.STATE_BUFFERING));
+        videoPolicy(active);
+    }
+    private void videoPolicy(boolean active){
+        // Scope the wake flag to the attached video view, never to the catalogue.
+        if(video!=null && video.getKeepScreenOn()!=active)video.setKeepScreenOn(active);
+        if(Build.VERSION.SDK_INT<31 || destroyed || isFinishing())return;
+        boolean enable=active && pipAllowed();
+        if(automaticPip==enable)return;
+        try{
+            setPictureInPictureParams(new PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(16,9)).setAutoEnterEnabled(enable).build());
+            automaticPip=enable;
+        }catch(IllegalStateException|IllegalArgumentException|SecurityException ignored){
+            automaticPip=false;
+        }
+    }
+    private boolean pipAllowed(){
+        if(!getPackageManager().hasSystemFeature("android.software.picture_in_picture"))return false;
+        AppOpsManager ops=getSystemService(AppOpsManager.class);
+        try{
+            return ops!=null && ops.checkOpNoThrow(AppOpsManager.OPSTR_PICTURE_IN_PICTURE,
+                getApplicationInfo().uid,getPackageName())==AppOpsManager.MODE_ALLOWED;
+        }catch(SecurityException denied){return false;}
+    }
+    @Override protected void onUserLeaveHint(){
+        super.onUserLeaveHint();
+        if(!automaticPip && !isInPictureInPictureMode() && running() && pipAllowed())pip();
+    }
     @Override public void onBackPressed(){if(player!=null&&full){full=false;layoutPlayer();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
     @Override protected void onDestroy(){destroyed=true;handler.removeCallbacksAndMessages(null);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();batches.shutdownNow();artwork.shutdownNow();transport.dispatcher().cancelAll();transport.connectionPool().evictAll();if(web.getParent()!=null){root.removeView(web);web.destroy();}super.onDestroy();}
 }

@@ -10,6 +10,55 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PlaybackTest {
+    private static void waitFor(java.util.function.BooleanSupplier check) throws Exception {
+        android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+        java.util.concurrent.atomic.AtomicBoolean ok=new java.util.concurrent.atomic.AtomicBoolean();
+        for(int i=0;i<200;i++){
+            inst.runOnMainSync(()->ok.set(check.getAsBoolean()));
+            if(ok.get())return;
+            Thread.sleep(100);
+        }
+        fail("Video state did not settle");
+    }
+    @Test public void automaticPipAndWake() throws Exception {
+        try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+            android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+            MainActivity[] ref=new MainActivity[1];
+            app.onActivity(a->ref[0]=a);
+            MainActivity a=ref[0];
+            for(String kind:new String[]{"movies","series","live"}){
+                app.onActivity(v->{
+                    try{
+                        String id="wake-"+kind;
+                        JSONObject row=new JSONObject().put("id",id).put("name","Fixture").put("group","Test").put("kind",kind).put("meta",new JSONObject());
+                        v.items.put(row);v.byId.put(id,row);
+                        v.streams.put(id,"http://127.0.0.1:8080/sync.mp4");
+                        v.play(id,0,false,new JSONObject());
+                    }catch(Exception e){throw new AssertionError(e);}
+                });
+                waitFor(()->a.player!=null&&a.player.isPlaying()&&a.video.getKeepScreenOn());
+                app.onActivity(v->v.player.pause());
+                waitFor(()->!a.video.getKeepScreenOn());
+                app.onActivity(v->v.player.play());
+                waitFor(()->a.player.isPlaying()&&a.video.getKeepScreenOn());
+                if(!kind.equals("live")){
+                    app.onActivity(v->{v.stopVideo(false);assertFalse(v.video.getKeepScreenOn());});
+                }
+            }
+            ExoPlayer[] original=new ExoPlayer[1];
+            long[] start=new long[1];
+            app.onActivity(v->{original[0]=v.player;start[0]=v.player.getCurrentPosition();});
+            try(android.os.ParcelFileDescriptor fd=inst.getUiAutomation().executeShellCommand("input keyevent KEYCODE_HOME")){
+                new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).read();
+            }
+            waitFor(()->a.isInPictureInPictureMode()&&a.player==original[0]&&a.player.isPlaying()&&a.player.getCurrentPosition()>start[0]+1200);
+            inst.runOnMainSync(()->a.startActivity(new android.content.Intent(a,MainActivity.class)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
+            waitFor(()->!a.isInPictureInPictureMode()&&a.player==original[0]&&a.player.isPlaying());
+            inst.runOnMainSync(()->{a.stopVideo(false);assertFalse(a.video.getKeepScreenOn());});
+        }
+    }
+
     @Test public void actualActivityPlayback() throws Exception {
         try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
             boolean ready=false;
