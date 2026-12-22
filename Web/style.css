@@ -184,3 +184,25 @@ body[data-full]::before{content:"";position:fixed;inset:0;pointer-events:none;z-
 [data-full] nav button.on svg,[data-full] nav button.on{color:var(--shine)}
 [data-full] .cover{outline:1px solid var(--rim);outline-offset:-1px}
 [data-full] .mediaMenu{padding-block:10px}
+body[data-full]{--metal:linear-gradient(120deg,var(--rim),white 11%,var(--glass) 27%,var(--rim) 52%,#fff 60%,var(--glass) 82%,var(--rim));--flare:radial-gradient(ellipse at 74% 0,#fffa,transparent 23%);--tint:#fff1;--glassTop:#1252a2}
+body[data-full="1"]{--glassTop:#44382b;--flare:radial-gradient(ellipse at 84% 3%,#ffda96a6,transparent 27%);--tint:#ac80351a}
+body[data-full="2"]{--glassTop:#064aaf;--flare:radial-gradient(ellipse at 18% 0,#ffe9a8b8,transparent 27%);--tint:#4984fd22}
+body[data-full] main :is(button,input,select,.channels .metal,.presets .on,.grid button.on):not(.tile,.link,.pending,.brandButton),body[data-full] nav{
+ border:1.5px solid transparent;
+ background:var(--flare) padding-box,linear-gradient(168deg,#fff3,transparent 31%,#0004 46%,#0000 77%,var(--tint)) padding-box,linear-gradient(var(--glassTop),var(--glass) 37%,var(--surface) 74%,var(--glass)) padding-box,var(--metal) border-box;
+ box-shadow:inset 0 1px 3px #fff6,inset 0 -3px 8px #0006,0 3px 7px #000a;
+ text-shadow:0 1px 3px black}
+body[data-full] main .channels.mediaMenu button.metal{flex-direction:column;gap:3px;height:85px;flex-basis:max(98px,calc((100% - 14px)/3));font-size:clamp(12px,3.55vw,16px);box-shadow:inset 0 1px 4px #fff8,inset 0 -3px 8px var(--glow),0 0 8px color-mix(in srgb,var(--glow) 65%,transparent)}
+body[data-full] .channels.mediaMenu svg{width:35px;height:35px;stroke-width:1.8;color:var(--accent);filter:drop-shadow(0 2px 2px black) drop-shadow(0 0 3px var(--glow))}
+body[data-full] main :is(#query,#playlist,select,input:not([type=color])){background:linear-gradient(#0009,#0003) padding-box,linear-gradient(var(--glass),var(--surface)) padding-box,var(--metal) border-box;box-shadow:inset 0 2px 5px #000a,0 0 6px var(--glassTop);color:white}
+body[data-full] #query{border-radius:24px}
+body[data-full] input::placeholder{color:#d7deee}
+body[data-full] main #playlist,body[data-full] main .line:has(#playlist) button:not(.link){color:var(--accent);font-weight:650}
+body[data-full] :is(h1,h2,.line h2){text-shadow:0 1px 3px black,0 0 8px #000c}
+body[data-full] nav button:not(.on){border:0;background:none;box-shadow:none;color:var(--ink)}
+body[data-full] nav button.on:not(.tile,.link,.pending,.brandButton),body[data-full] main button.on:not(.tile,.link,.pending,.brandButton){
+ color:var(--shine);border-color:var(--shine);background:radial-gradient(ellipse at bottom,var(--glassTop),var(--surface));box-shadow:inset 0 -2px 10px var(--glow),0 0 6px var(--glow)}
+body[data-full] progress{appearance:none;height:6px;border:0;border-radius:8px;overflow:hidden}
+body[data-full] progress::-webkit-progress-bar{background:var(--glass);box-shadow:inset 0 1px 2px #000}
+body[data-full] progress::-webkit-progress-value{background:linear-gradient(90deg,var(--glow),var(--accent),var(--shine))}
+body[data-full] .tile .cover{box-shadow:0 2px 6px black,inset 0 0 3px var(--rim)}

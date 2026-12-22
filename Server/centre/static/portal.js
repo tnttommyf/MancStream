@@ -2,6 +2,7 @@
 const $=q=>document.querySelector(q),area=location.pathname.slice(1),query=new URLSearchParams(location.search)
 if(query.has('lang'))localStorage.setItem('look',query.toString())
 const look=new URLSearchParams(localStorage.getItem('look')||''),de=look.get('lang')==='de',t=(en,d)=>de?d:en
+if(['audio','youtube'].includes(area)&&/^[012]$/.test(query.get('cover')))document.body.dataset.full=query.get('cover')
 const headings={audio:t('Audiobooks','Hörbücher'),books:'E-Books',youtube:'YouTube'}
 document.documentElement.lang=de?'de':'en-GB'
 $('h1').textContent=headings[area]
@@ -74,7 +75,30 @@ function audioImport(parent){
  picker.accept='audio/*,.mp3,.m4a,.m4b,.aac,.flac,.wav,.ogg,.opus'
  const open=btn(t('Import','Importieren'),()=>{picker.value='';picker.click()},parent)
  open.style.cssText='width:100%;margin:12px 0;font-weight:700;color:var(--accent);min-height:50px'
+ const directory=el('input','',parent)
+ directory.type='file';directory.multiple=true;directory.hidden=true
+ const android=/Android/.test(navigator.userAgent)
+ if(android)directory.accept='application/x-mancstream-folder'
+ else directory.setAttribute('webkitdirectory','')
+ if(android||'webkitdirectory' in directory)btn(t('Import folder','Ordner importieren'),()=>{directory.value='';directory.click()},parent)
+ const archive=el('input','',parent)
+ archive.type='file';archive.accept='.zip,application/zip';archive.hidden=true
+ btn(t('Import ZIP (48 MiB)','ZIP importieren (48 MiB)'),()=>{archive.value='';archive.click()},parent)
  const box=el('div','',parent)
+ async function batch(files){
+  files=Array.from(files).filter(f=>/[.](mp3|m4[ab]|aac|flac|wav|ogg|opus)$/i.test(f.name))
+  if(!files.length)throw Error(t('No audio files','Keine Audiodateien'))
+  box.replaceChildren()
+  const controls=Array.from(main.querySelectorAll('button,input,select'))
+  controls.forEach(x=>x.disabled=true)
+  try{await upload(files,'','',box)}finally{controls.forEach(x=>x.disabled=false)}
+ }
+ directory.onchange=run(async()=>{
+  const files=Array.from(directory.files)
+  if(android&&window.audioPaths)files.forEach((f,i)=>f.audioPath=window.audioPaths[i])
+  await batch(files)
+ })
+ archive.onchange=run(async()=>{if(archive.files.length)await batch(await window.unpackAudio(archive.files[0]))})
  picker.onchange=run(async()=>{
   box.replaceChildren()
   const files=Array.from(picker.files).filter(f=>/\.(mp3|m4[ab]|aac|flac|wav|ogg|opus)$/i.test(f.name))
@@ -105,7 +129,32 @@ function login(){
   el('p',inBookApp?t('Sign in as the owner to import e-books.','Zum Importieren von E-Books mit dem Inhaberpasswort anmelden.'):t('Sign in as the owner to import audiobooks.','Zum Importieren mit dem Inhaberpasswort anmelden.'),access)
   const pw=field(t('Password','Passwort'),'password',access)
   pw.autocomplete='current-password'
-  btn(t('Sign in','Anmelden'),async()=>{await api('login',{name:'owner',password:pw.value});await load()},access)
+  if(inAudioApp){
+   const feedback=el('p','',access);feedback.setAttribute('role','status')
+   const submit=btn(t('Sign in','Anmelden'),async()=>{
+    if(submit.disabled)return
+    if(!pw.value){feedback.textContent=t('Enter owner password','Inhaberpasswort eingeben');return}
+    submit.disabled=true
+    feedback.textContent=t('Signing in…','Anmeldung läuft …')
+    try{
+     const response=await fetch('/api/login',{method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'X-MancStream':'1','Content-Type':'application/json'},
+      body:JSON.stringify({name:'owner',password:pw.value}),signal:AbortSignal.timeout(20000)})
+     if(response.status===401)throw Error(t('Incorrect owner password','Inhaberpasswort stimmt nicht mit OWNER_SECRET überein.'))
+     if(!response.ok)throw Error('Cloudflare · HTTP '+response.status)
+     pw.value=''
+     let catalog
+     try{catalog=await api('library')}catch(e){
+      if(e.code===401)throw Error(t('Session cookie missing. Allow cookies.','Sitzung fehlt. Bitte Cookies zulassen.'))
+      throw e
+     }
+     if(!catalog.owner)throw Error(t('Owner session missing','Inhabersitzung fehlt'))
+     access.open=false
+     await load(catalog)
+    }catch(e){feedback.textContent=e.message;submit.disabled=false}
+   },access)
+   pw.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();submit.click()}}
+  }else btn(t('Sign in','Anmelden'),async()=>{await api('login',{name:'owner',password:pw.value});await load()},access)
   readerLogin()
   return
  }
@@ -113,18 +162,22 @@ function login(){
  if(window.r2Portal){name.value='owner';name.readOnly=true}
  btn(t('Sign in','Anmelden'),async()=>{await api('login',{name:name.value,password:pw.value});await load()})
 }
-async function load(){
+async function load(verified){
  stop();stop=()=>{};main.replaceChildren()
  if(window.r2Portal&&area==='youtube'){
   const status=await api('account/'+area)
   if(!status.enabled){say(t('Provider credentials are missing','Entwicklerzugang fehlt'));return}
   if(!status.linked){
-   btn(t('Connect','Konto verbinden'),async()=>location.assign((await api('connect/'+area,{})).url))
+   btn(t('Sign in with Google','Mit Google anmelden'),async()=>{
+    const app=query.get('app')==='1'
+    const result=await api('connect/youtube'+(app?'?app=1':''),{})
+    location.assign(result.url)
+   })
    return
   }
   return service()
  }
- try{lib=await api('library')}catch(e){if(e.code===401)return login();throw e}
+ try{lib=verified?.owner===true?verified:await api('library')}catch(e){if(e.code===401)return login();throw e}
  if(lib.guest&&area==='youtube')return login()
  $('#account').textContent=lib.guest?'':lib.name+' '
  if(lib.guest)btn(t('Owner sign-in','Inhaber-Anmeldung'),login,$('#account'))
@@ -185,15 +238,18 @@ async function upload(files,book='',group='',parent=main){
  let duplicates=0
  for(const file of files){
   if(!/\.(mp3|m4[ab]|aac|flac|wav|ogg|opus|pdf|epub|txt|fb2|cbz)$/i.test(file.name)){if(files.length===1)throw Error(t('Unsupported file','Datei nicht unterstützt'));continue}
-  const folder=group||file.webkitRelativePath?.split('/').slice(0,-1).join('/')||''
+  const tags=area==='audio'&&window.audioTags?await window.audioTags(file):{}
+  const folder=group||(file.audioPath||file.webkitRelativePath)?.split('/').slice(0,-1).join('/')||(tags.album?'album/'+(tags.author||'')+'/'+tags.album:'')
+  const metadata={title:group?undefined:folder?tags.album:tags.title,author:tags.author,narrator:tags.narrator}
   if(inAudioApp)say(file.name+' …')
-  const {id,offset,chunk}=await api('upload',{seconds:await window.r2Portal?.duration(file),name:file.name,size:file.size,modified:file.lastModified,folder,book})
+  const {id,offset,chunk}=await api('upload',{metadata:area==='audio'?metadata:undefined,seconds:tags.seconds||await window.r2Portal?.duration(file),name:file.name,size:file.size,modified:file.lastModified,folder,book})
   let pos=offset
   do{
    const block=file.slice(pos,pos+(chunk||4*1024*1024))
    say(file.name+' · '+Math.floor(pos/file.size*100)+'%')
    const res=await api('upload/'+id+'?offset='+pos,block)
    if(res.duplicate)duplicates++
+   if(res.needsCover&&tags.cover)await api('cover/'+res.book,tags.cover)
    pos+=block.size;meter.value=pos/file.size
   }while(pos<file.size)
  }
@@ -207,10 +263,12 @@ function edit(b){
   fields[k]=field(l,k==='description'?'textarea':'text');fields[k].value=b.details[k]||''
  }
  const cover=field('Cover (JPEG, PNG)','file')
+ const shared=area==='audio'&&window.r2Portal?field(t('Share with library readers','Für Bibliotheksnutzer freigeben'),'checkbox'):null
+ if(shared)shared.checked=b.shared!==false
  const users=lib.users.filter(n=>!lib.readers.includes(n)||b.grants.includes(n)).map(name=>{const box=field(name,'checkbox');box.checked=b.grants.includes(name);return {box,name}})
  btn(t('Save','Speichern'),async()=>{
   if(cover.files.length)await api('cover/'+b.id,cover.files[0])
-  await api('edit/'+b.id,{...Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])),grants:users.filter(x=>x.box.checked).map(x=>x.name)})
+  await api('edit/'+b.id,{shared:shared?.checked,...Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])),grants:users.filter(x=>x.box.checked).map(x=>x.name)})
   await load()
  })
  if(area==='audio'){
@@ -343,6 +401,41 @@ async function openBook(b){
  const downloads=el('details');el('summary',t('Offline downloads','Offline-Downloads'),downloads)
  for(const f of b.files)link(f.name,'/api/file/'+f.id+'?download=1',downloads)
 }
+if(area==='youtube'){
+ window.youtubeReturn=raw=>run(async()=>{
+  if(!raw)throw Error(t('Sign-in cancelled','Anmeldung abgebrochen'))
+  const u=new URL(raw)
+  if(u.protocol!=='mancstreamyt:'||u.host!=='callback'||!u.searchParams.get('code'))throw Error(t('No access granted','Zugriff nicht erteilt'))
+  await api('finish/youtube',Object.fromEntries(u.searchParams))
+  await load()
+ })()
+}
+let ytReady
+function embeddedYoutube(parent,videoId,playlistId){
+ const url=videoId?'https://www.youtube.com/watch?v='+encodeURIComponent(videoId):'https://www.youtube.com/playlist?list='+encodeURIComponent(playlistId)
+ const frame=el('iframe','',parent);frame.allowFullscreen=true
+ frame.title='YouTube'
+ frame.style.cssText='width:100%;aspect-ratio:16/9;min-height:200px;border:none'
+ const src=new URL('https://www.youtube-nocookie.com/embed/'+(videoId?encodeURIComponent(videoId):'videoseries'))
+ if(!videoId)src.searchParams.set('list',playlistId)
+ src.searchParams.set('origin',location.origin)
+ src.searchParams.set('enablejsapi','1')
+ src.searchParams.set('playsinline','1')
+ frame.src=src.href
+ const fallback=()=>{
+  if(!frame.isConnected)return
+  frame.remove()
+  el('p',t('Embedded playback unavailable.','Dieses Video kann hier nicht eingebettet werden.'),parent)
+  link(t('Open on YouTube','Auf YouTube öffnen'),url,parent)
+ }
+ ytReady??=new Promise((resolve,reject)=>{
+  window.onYouTubeIframeAPIReady=resolve
+  const script=document.createElement('script')
+  script.src='https://www.youtube.com/iframe_api';script.onerror=reject;document.head.append(script)
+ })
+ ytReady.then(()=>{if(frame.isConnected)new YT.Player(frame,{events:{onError:fallback}})}).catch(fallback)
+ parent.scrollIntoView()
+}
 function service(){
  if(!window.r2Portal)btn(t('Connect','Verbinden'),async()=>location.assign((await api('connect/'+area,{})).url))
  btn(t('Disconnect','Konto trennen'),async()=>{await api('disconnect/'+area,{});await load()})
@@ -352,9 +445,9 @@ function service(){
  btn(t('Search','Suchen'),()=>show(type.value))
  for(const [op,label] of Object.entries({subscriptions:t('Subscriptions','Abos'),likes:t('Liked videos','Lieblingsvideos'),playlists:'Playlists'}))btn(label,()=>show(op))
  const player=el('div'),results=el('div')
- async function show(op){
+ async function show(op,uri){
   results.replaceChildren()
-  const rows=await call(op)
+  const rows=await call(op,uri)
   if(!rows.length)el('p',t('No results','Keine Treffer'),results)
   for(const r of rows){
    const card=el('article','',results)
@@ -363,13 +456,10 @@ function service(){
    el('strong',r.title,d);el('p',r.description,d)
    {
     const {channelId,videoId,playlistId}=r.id
-    if(channelId)link('YouTube','https://www.youtube.com/channel/'+encodeURIComponent(channelId),d)
+    if(channelId)btn(t('Channel videos','Kanalvideos'),()=>show('channelVideos',channelId),d)
     else if(videoId||playlistId)btn('Play',()=>{
      player.replaceChildren()
-     const frame=el('iframe','',player);frame.allowFullscreen=true
-     frame.style.cssText='width:100%;aspect-ratio:16/9;min-height:200px;border:none'
-     frame.src='https://www.youtube-nocookie.com/embed/'+(videoId?encodeURIComponent(videoId):'videoseries?list='+encodeURIComponent(playlistId))
-     player.scrollIntoView()
+     embeddedYoutube(player,videoId,playlistId)
     },d)
    }
   }

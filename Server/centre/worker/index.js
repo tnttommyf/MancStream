@@ -1,3 +1,5 @@
+import tags from './dist/audio.txt'
+import skins from './dist/skins.txt'
 import html from '../static/index.html'
 import css from '../static/portal.css'
 import portal from './dist/portal.txt'
@@ -47,15 +49,21 @@ async function route(req,env){
   }
  }
  if(path==='/')return Response.redirect(u.origin+'/books?lang=de',302)
- const link=path.match(/^[/](providers|api[/]account|api[/]connect|api[/]disconnect|api[/]service|oauth)[/](youtube)([/]callback)?$/)
+ const link=path.match(/^[/](providers|api[/]account|api[/]connect|api[/]finish|api[/]disconnect|api[/]service|oauth)[/](youtube)([/]callback)?$/)
  if(link){
   check((link[1]==='oauth')===!!link[3],404)
   const action=link[3]?'callback':link[1].split('/').pop()
-  check(post===['connect','disconnect','service'].includes(action),405)
+  check(post===['connect','finish','disconnect','service'].includes(action),405)
   return provider(req,env,u,action,link[2])
  }
  if(/^[/]api[/](account|connect|disconnect|service)[/]/.test(path))check(false,404)
- if(['/audio','/books','/youtube'].includes(path))return page(html,'text/html')
+ if(path==='/static/audio.js')return page(tags,'text/javascript')
+ if(path==='/static/cover.css')return page(skins,'text/css')
+ if(['/audio','/youtube'].includes(path)){
+  const extra='<link rel="stylesheet" href="/static/cover.css">'+(path==='/audio'?'<script src="/static/audio.js"></script>':'')
+  return page(html.replace('</head>',extra+'</head>'),'text/html')
+ }
+ if(path==='/books')return page(html,'text/html')
  if(path==='/static/portal.css')return page(css,'text/css')
  if(path==='/static/portal.js')return page(portal,'text/javascript')
  check(path.startsWith('/api/'),404)
@@ -88,7 +96,7 @@ async function route(req,env){
  const [,,op,bid]=path.split('/')
  if(post&&op!=='progress')check(owner,403)
  if(post&&op==='upload')return upload(req,bucket,bid,u)
- const books=await read(bucket,'v1/catalog',[])
+ const books=(await read(bucket,'v1/catalog',[])).filter(b=>owner||b.kind!=='audio'||b.shared!==false)
  if(op==='objects'){
   check(owner,403)
   if(post)return registerObjects(req,bucket)
@@ -138,6 +146,7 @@ async function route(req,env){
   const d=await req.json()
   await update(bucket,list=>{
    const entry=list.find(x=>x.id===bid);check(entry,404)
+   if(entry.kind==='audio'&&typeof d.shared==='boolean')entry.shared=d.shared
    for(const k of ['title','author','narrator','description','series','genre','language'])
     if(typeof d[k]==='string')entry.details[k]=d[k].slice(0,8000)
   })
@@ -156,7 +165,7 @@ async function route(req,env){
 }
 async function upload(req,bucket,uid,url){
  if(!uid){
-  const {name,size,folder='',book='',modified,seconds=0}=await req.json()
+  const {name,size,folder='',book='',modified,seconds=0,metadata}=await req.json()
   check(typeof name==='string'&&name.length<=512&&Object.hasOwn(media,ext(name))&&Number.isSafeInteger(size)&&size>0&&size<=64*1024**3,415)
   check(typeof folder==='string'&&typeof book==='string')
   const kind=media[ext(name)].startsWith('audio/')?'audio':'books'
@@ -167,7 +176,7 @@ async function upload(req,bucket,uid,url){
   if(prior)return json({id:uid,offset:prior.offset,chunk})
   const fid=id(),object='v1/media/'+fid
   const multi=size>chunk?await bucket.createMultipartUpload(object):null
-  const job={name,size,folder,book,kind,fid,seconds:Number(seconds)||0,uploadId:multi?.uploadId,offset:0,parts:[],hashes:[]}
+  const job={metadata,name,size,folder,book,kind,fid,seconds:Number(seconds)||0,uploadId:multi?.uploadId,offset:0,parts:[],hashes:[]}
   if(!await bucket.put(key,JSON.stringify(job),{onlyIf:{etagDoesNotMatch:'*'}})){
    if(multi)await multi.abort()
    check(false,409)
@@ -205,11 +214,15 @@ async function upload(req,bucket,uid,url){
   if(!entry){
    const title=(kind==='audio'&&folder?folder.split('/').pop():name.replace(/\.[^.]+$/,''))
    entry={id:id(),kind,folder,added:Date.now(),details:{title},files:[]}
+   if(kind==='audio'&&job.metadata){
+    for(const k of ['title','author','narrator'])
+     if(typeof job.metadata[k]==='string'&&job.metadata[k].trim())entry.details[k]=job.metadata[k].slice(0,512)
+   }
    list.unshift(entry)
   }
   entry.files.push({id:fid,name,seconds,size,digest})
   entry.files.sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}))
-  return {book:entry.id}
+  return {book:entry.id,needsCover:!entry.details.cover}
  })
  if(result.discard)await bucket.delete(object)
  await bucket.delete(key)
@@ -249,7 +262,7 @@ export default {
   out.headers.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'")
   if(['/youtube'].includes(new URL(req.url).pathname)){
    out.headers.set('Referrer-Policy','strict-origin')
-   out.headers.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; img-src 'self' https:; object-src 'none'; base-uri 'none'")
+   out.headers.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; frame-ancestors 'none'; img-src 'self' data: https:; object-src 'none'; base-uri 'none'")
   }
   return out
  }
@@ -292,7 +305,8 @@ async function provider(req,env,u,op,name){
  if(op==='account')return json({enabled,linked:!!session.access&&(session.expires>Date.now()||!!session.refresh)})
  if(op==='disconnect')return store(json(true),null)
  if(op==='connect'){
-  const state=id(),verifier=id()+id()
+  const app=u.searchParams.get('app')==='1'
+  const state=(app?'app-':'')+id(),verifier=id()+id()
   const scope='https://www.googleapis.com/auth/youtube.readonly'
   const challenge=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes(verifier))))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
   const params=new URLSearchParams({response_type:'code',client_id:client,redirect_uri,scope,state,code_challenge:challenge,code_challenge_method:'S256'})
@@ -303,16 +317,23 @@ async function provider(req,env,u,op,name){
   const headers={'Content-Type':'application/x-www-form-urlencoded'}
   params.client_secret=secret
   params.client_id=client
-  const r=await fetch(tokenUrl,{method:'POST',headers,body:new URLSearchParams(params),redirect:'error'})
+  const r=await fetch(tokenUrl,{method:'POST',headers,body:new URLSearchParams(params),redirect:'manual'})
   check(r.ok,401)
   const data=await r.json()
   check(data.access_token,502)
   return {access:data.access_token,refresh:data.refresh_token||session.refresh,expires:Date.now()+1000*(data.expires_in-60)}
  }
- if(op==='callback'){
-  const code=u.searchParams.get('code')
-  check(code&&session.until>Date.now()&&session.state===u.searchParams.get('state'),403)
+ if(op==='callback'||op==='finish'){
+  const {code,state,error}=op==='finish'?await req.json():Object.fromEntries(u.searchParams)
+  if(op==='callback'&&/^app-[a-f0-9-]{36}$/.test(state)){
+   // The system browser cannot read the app's HttpOnly PKCE cookie.
+   // Return only the one-use code. The original WebView completes the exchange.
+   const params=new URLSearchParams({state,code:error?'':code||''})
+   return new Response(null,{status:303,headers:{Location:'mancstreamyt://callback?'+params}})
+  }
+  check(code&&session.until>Date.now()&&session.state===state&&state.startsWith('app-')===(op==='finish'),403)
   const data=await exchange({grant_type:'authorization_code',code,redirect_uri,code_verifier:session.verifier})
+  if(op==='finish')return store(json(true),data)
   return store(new Response(null,{status:303,headers:{Location:'/'+name}}),data)
  }
  check(session.access,401)
@@ -326,8 +347,8 @@ async function provider(req,env,u,op,name){
  const q=String(body.q||'').trim().slice(0,160)
  const action=body.op
  async function call(path,params={},method='GET',payload){
-  const r=await fetch(base+path+'?'+new URLSearchParams(params),{method,redirect:'error',headers:{Authorization:'Bearer '+session.access,'Content-Type':'application/json'},body:payload?JSON.stringify(payload):undefined})
-  check(r.ok,r.status)
+  const r=await fetch(base+path+'?'+new URLSearchParams(params),{method,redirect:'manual',headers:{Authorization:'Bearer '+session.access,'Content-Type':'application/json'},body:payload?JSON.stringify(payload):undefined})
+  check(r.ok,r.status>=400?r.status:502)
   return r.status===204?{}:r.json()
  }
  let rows=[]
@@ -335,6 +356,10 @@ async function provider(req,env,u,op,name){
   const opts={part:'snippet',maxResults:20}
   let data
   if(['subscriptions','playlists'].includes(action))data=await call(action,{...opts,mine:'true'})
+  else if(action==='channelVideos'){
+   check(/^[A-Za-z0-9_-]{1,80}$/.test(body.uri))
+   data=await call('search',{...opts,channelId:body.uri,type:'video',order:'date'})
+  }
   else if(action==='likes')data=await call('videos',{...opts,myRating:'like'})
   else {check(['video','channel','playlist'].includes(action)&&q);data=await call('search',{...opts,q,type:action})}
   rows=data.items.map(x=>{

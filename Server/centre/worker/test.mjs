@@ -54,6 +54,10 @@ test('private R2 library',async t=>{
  const rows=await library(guest)
  assert(!rows.address)
  const book=rows.books[0],file='file/'+book.files[0].id
+ assert.equal((await call('edit/'+book.id,owner,{shared:false})).status,200)
+ assert.equal((await library(guest)).books.length,0)
+ assert.equal((await call(file,guest)).status,404)
+ assert.equal((await call('edit/'+book.id,owner,{shared:true})).status,200)
  assert.equal((await call(file)).status,401)
  const bytes=await call(file,guest,undefined,{Range:'bytes=-3'})
  assert.equal(bytes.status,206)
@@ -86,4 +90,35 @@ test('OAuth providers fail closed, generate state and PKCE, reject cross-site ca
  const cookie=r.headers.get('set-cookie').split(';')[0]
  assert.equal((await get('oauth/youtube/callback?state=bad&code=x',{headers:{cookie}})).status,403)
  assert.equal((await get('api/library',{headers:{cookie}})).status,401)
+})
+test('Mobile YouTube return requires the matching WebView cookie and exchanges code once',async t=>{
+ let exchanges=0
+ const mf=new Miniflare({modules:true,script:moduleText,r2Buckets:['LIBRARY'],bindings:{OWNER_SECRET:secret,YOUTUBE_ID:'test',YOUTUBE_SECRET:secret},compatibilityDate:'2025-09-01',
+ outboundService:async req=>{
+  assert.equal(req.url,'https://oauth2.googleapis.com/token')
+  const params=new URLSearchParams(await req.text())
+  assert.equal(params.get('code'),'test-code')
+  assert.ok(params.get('code_verifier').length>43)
+  exchanges++
+  return Response.json({access_token:'test-access',refresh_token:'test-refresh',expires_in:3600})
+ }})
+ t.after(()=>mf.dispose())
+ const call=(path,cookie='',data)=>mf.dispatchFetch('https://localhost/'+path,{method:data?'POST':'GET',headers:{cookie,'X-MancStream':'1'},body:JSON.stringify(data),redirect:'manual'})
+ const start=await call('api/connect/youtube?app=1','',{})
+ const cookie=start.headers.get('set-cookie').split(';')[0]
+ const state=new URL((await start.json()).url).searchParams.get('state')
+ const back=await call('oauth/youtube/callback?state='+state+'&code=test-code')
+ const target=new URL(back.headers.get('location'))
+ assert.equal(target.protocol,'mancstreamyt:')
+ const payload=Object.fromEntries(target.searchParams)
+ assert.equal((await call('api/finish/youtube','',payload)).status,403)
+ assert.equal((await call('api/finish/youtube',cookie,{...payload,state:'bad'})).status,403)
+ const linked=await call('api/finish/youtube',cookie,payload)
+ assert.equal(linked.status,200)
+ const saved=linked.headers.get('set-cookie').split(';')[0]
+ assert(!saved.includes('test-access'))
+ assert.equal((await (await call('api/account/youtube',saved)).json()).linked,true)
+ assert.equal((await call('api/finish/youtube',saved,payload)).status,403)
+ assert.equal(exchanges,1)
+ assert.equal((await call('api/disconnect/youtube',saved,{})).status,200)
 })
