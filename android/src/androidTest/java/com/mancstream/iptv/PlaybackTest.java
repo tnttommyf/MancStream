@@ -26,6 +26,8 @@ public class PlaybackTest {
             MainActivity[] ref=new MainActivity[1];
             app.onActivity(a->ref[0]=a);
             MainActivity a=ref[0];
+            Thread.sleep(5000);
+            app.onActivity(v->{try{v.selected="local";v.sources.put("local",new JSONObject().put("name","Fixture").put("kind","provider").put("allowHTTP",true));}catch(Exception e){throw new AssertionError(e);}});
             for(String kind:new String[]{"movies","series","live"}){
                 app.onActivity(v->{
                     try{
