@@ -1,0 +1,57 @@
+name: Android playback device 236
+on:
+  push:
+    branches: [delivery/pipchecks236b]
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Enable emulator with the release network policy
+        run: |
+          sudo chmod 666 /dev/kvm
+          gradle -p android assembleDebug assembleDebugAndroidTest
+      - run: |
+          cat >/tmp/device236.sh <<'EOF'
+          #!/bin/bash
+          set -eu
+          adb reverse tcp:8080 tcp:8080
+          python3 Tests/samples.py >/tmp/medialog 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          adb install -r android/build/outputs/apk/debug/*.apk
+          adb install -r android/build/outputs/apk/androidTest/debug/*.apk
+          adb shell appops set com.mancstream.iptv PICTURE_IN_PICTURE allow
+          adb shell settings put system screen_off_timeout 30000
+          adb shell input keyevent 82
+          sleep 5
+          for test in automaticPipAndWake actualActivityPlayback; do
+            adb logcat -c
+            timeout 240 adb shell am instrument -w -e class "com.mancstream.iptv.PlaybackTest#$test" com.mancstream.iptv.test/androidx.test.runner.AndroidJUnitRunner |tee /tmp/$test
+            timeout 10 adb logcat -d |grep -Ei "AndroidRuntime|ExoPlayerImplInternal|Playback error|Caused by:|fatal signal|java.lang.|ActivityManager.*(crash|kill)" |cut -c1-210|tail -65 || true
+          done
+          grep 'OK (1 test)' /tmp/automaticPipAndWake
+          grep 'OK (1 test)' /tmp/actualActivityPlayback
+          EOF
+          gradle --stop
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          ram-size: 2048M
+          arch: x86_64
+          profile: pixel_5
+          disk-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 300
+          script: bash /tmp/device236.sh
