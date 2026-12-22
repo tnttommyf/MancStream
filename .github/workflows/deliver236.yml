@@ -1,0 +1,50 @@
+name: Android 236 package
+on:
+  push:
+    branches: [delivery/android236]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    permissions:
+      contents: write
+    concurrency: mancstream-android-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Test native Xtream import and build
+        run: |
+          python3 Tests/xtream_server.py &
+          trap 'kill $!' EXIT
+          code=$(Scripts/android-next-code.sh)
+          gradle -p android -PmancReleaseCode="$code" testDebugUnitTest assembleRelease
+      - run: python3 Tests/package.py android/build/outputs/apk/release/*.apk
+      - name: Check launcher identity
+        run: |
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          "$AAPT" dump resources android/build/outputs/apk/release/*.apk > /tmp/packaged-resources.txt
+          grep -F "mipmap/ic_launcher" /tmp/packaged-resources.txt
+          grep -F "mipmap/ic_foreground" /tmp/packaged-resources.txt
+          "$AAPT" dump badging android/build/outputs/apk/release/*.apk > /tmp/badging.txt
+          grep -F "package: name='com.mancstream.iptv'" /tmp/badging.txt
+          grep -F "application-label:'MancStream'" /tmp/badging.txt
+          grep -F "application-icon-" /tmp/badging.txt
+      - name: Transfer to signing workspace
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          grep -F "package: name='com.mancstream.iptv' versionCode='22' versionName='2.3.6'" /tmp/badging.txt
+          DRAFT=repos/tnttommyf/MancStream/releases/493232339
+          test "$(gh api "$DRAFT" --jq .draft)" = true
+          FILE=$(find android/build/outputs/apk/release/ -name '*.apk' -print -quit)
+          sha256sum "$FILE"
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary @"$FILE" "https://uploads.github.com/$DRAFT/assets?name=staging236.bin" -o /tmp/upload.json
