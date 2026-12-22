@@ -35,6 +35,27 @@ import Foundation
         var renewed=current
         renewed.alternate=URL(string:"https://example.invalid/fresh.mp4")
         precondition(Xtream.episodeAddress(current,parent:series,rows:[renewed])==renewed.alternate)
+        for (show,slot,file,mime) in [("52","S1E3","701.mp4","video/mp4"),
+                                     ("52","S2E1","702.mkv","video/x-matroska"),
+                                     ("53","S4E8","703.ts","video/mp2t")] {
+            var parent=series
+            parent.meta["seriesID"]=show
+            parent.meta["xcID"]="xc-show-"+show
+            let rows=try await client.episodes(parent)
+            let episode=rows.first { $0.meta["episodeSlot"]==slot }!
+            let (_,failure)=try await URLSession.shared.data(from:episode.url)
+            precondition((failure as? HTTPURLResponse)?.statusCode==404)
+            let retry=try await client.episodes(parent,recovering:episode)
+            let url=Xtream.episodeAddress(episode,parent:parent,rows:retry)!
+            precondition(url.lastPathComponent==file)
+            precondition(url.absoluteString.contains("/test/series/a%2Bb%20%26/p%3F%2F%2B%23/"))
+            var request=URLRequest(url:url)
+            request.setValue("bytes=0-31",forHTTPHeaderField:"Range")
+            let (bytes,response)=try await URLSession.shared.data(for:request)
+            let http=response as! HTTPURLResponse
+            precondition(http.statusCode==206 && http.mimeType==mime && bytes.count==32)
+            precondition(http.value(forHTTPHeaderField:"Content-Range")?.hasPrefix("bytes 0-31/")==true)
+        }
         source.password="invalid"
         do { try await Xtream(source).authenticate();fatalError("Expected login rejection") }
         catch let e as XCFailure { precondition(e.code=="auth") }

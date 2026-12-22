@@ -35,6 +35,8 @@ final class LibraryPane {
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         if(!youtube){
+            // Fetch the current access handshake even on WebViews retaining an older portal.
+            settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
             browser.setDownloadListener((address,agent,disposition,mime,length)->{
                 Uri target=Uri.parse(address);
                 if(!"https".equals(target.getScheme())||!url.getEncodedAuthority().equals(target.getEncodedAuthority())||
@@ -139,6 +141,7 @@ final class LibraryPane {
         if(pending!=null)pending.onReceiveValue(null);
         pending=null;
         if(browser.getParent() instanceof ViewGroup)((ViewGroup)browser.getParent()).removeView(browser);
+        if(!youtube)CookieManager.getInstance().flush();
         browser.destroy();
     }
 }

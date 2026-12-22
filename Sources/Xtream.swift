@@ -287,11 +287,42 @@ final class Xtream {
             matches=candidates.filter { $0.meta["episodeSlot"]==slot }
         } else { return nil }
         guard matches.count==1,let fresh=matches.first else { return nil }
-        if let direct=fresh.alternate,direct != old.url { return direct }
+        if let direct=fresh.alternate,direct != old.url {
+            // Never route a retry to another known episode.
+            if candidates.contains(where: { $0.id != fresh.id && $0.url==direct }) { return nil }
+            return direct
+        }
         if fresh.url != old.url { return fresh.url }
         return fresh.id==old.id && cached != old.url ? cached:nil
     }
-    func episodes(_ parent:Channel) async throws -> [Channel] {
+    // Only on a failed episode, never during the catalogue import. Some hosts
+    // distinguish their record ID from the stream ID in the very same row.
+    private func episodeRetry(_ row:Row, item:Channel, failed:Channel) -> URL? {
+        guard item.url==failed.url, item.id==failed.id else { return nil }
+        let info=row["info"] as? Row
+        let stream=Self.text(row["stream_id"])
+        let record=String(item.id.dropFirst("xc-series-".count))
+        let identifier=Self.valid(stream) && stream != "0" ? stream:record
+        guard Self.valid(identifier) else { return nil }
+        var ext=item.url.pathExtension
+        if ext.isEmpty {
+            let fields=[row["container_extension"],row["extension"],info?["container_extension"],info?["extension"]]
+            for field in fields {
+                let raw=Self.text(field).lowercased()
+                let type=String(raw.prefix { $0 != ";" }).trimmingCharacters(in:.whitespaces)
+                let normalized=["video/mp4":"mp4","video/x-matroska":"mkv","video/mp2t":"ts",
+                                "application/vnd.apple.mpegurl":"m3u8","video/webm":"webm"][type] ?? type
+                if ["mp4","mkv","ts","m3u8","webm","avi","m4v","mov"].contains(normalized) {
+                    ext=normalized
+                    break
+                }
+            }
+        }
+        let suffix=ext.isEmpty ? "" : "."+ext
+        let retry=URL(string:root+"/series"+path+identifier+suffix)
+        return retry==failed.url ? nil:retry
+    }
+    func episodes(_ parent:Channel,recovering failed:Channel?=nil) async throws -> [Channel] {
         guard let id=parent.meta["seriesID"],Self.valid(id) else { throw XCFailure("format") }
         let data=try await request("get_series_info&series_id="+id)
         guard let json=try? JSONSerialization.jsonObject(with:data) as? Row else { throw XCFailure("format") }
@@ -302,7 +333,11 @@ final class Xtream {
         var result=[Channel]()
         for (season,values) in groups {
             for row in values as? [Row] ?? [] {
-                if let item=channel(row,kind:"series",groups:[:],parent:parent,season:season) { result.append(item) }
+                guard var item=channel(row,kind:"series",groups:[:],parent:parent,season:season) else { continue }
+                if let failed, item.alternate==nil || item.alternate==failed.url {
+                    item.alternate=episodeRetry(row,item:item,failed:failed)
+                }
+                result.append(item)
             }
         }
         guard !result.isEmpty else { throw XCFailure("empty") }

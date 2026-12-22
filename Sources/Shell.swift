@@ -158,7 +158,7 @@ struct Shell: View {
                 if let parentID=channel.meta["parentID"] {
                     let cached=store.channel(channel.id)?.alternate
                     guard let parent=store.channel(parentID),
-                          let rows=try? await client?.episodes(parent) else { return cached }
+                          let rows=try? await client?.episodes(parent,recovering:channel) else { return cached }
                     return Xtream.episodeAddress(channel,parent:parent,rows:rows,cached:cached)
                 }
                 return try? await client?.recovery(channel)
