@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.3.7"
-    CURRENT_PROJECT_VERSION: "19"
+    MARKETING_VERSION: "2.3.8"
+    CURRENT_PROJECT_VERSION: "20"
 packages:
   KSPlayer:
     url: https://github.com/kingslay/KSPlayer.git
@@ -20,6 +20,8 @@ targets:
       - package: KSPlayer
     sources:
       - Sources
+      - path: iOSWatch/WatchTogether.js
+        buildPhase: resources
       - path: Web
         type: folder
         buildPhase: resources

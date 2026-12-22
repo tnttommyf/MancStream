@@ -193,6 +193,10 @@ struct Browser: UIViewRepresentable {
         web.scrollView.pinchGestureRecognizer?.isEnabled=false
         web.scrollView.alwaysBounceHorizontal=false
         web.configuration.userContentController.add(context.coordinator,name:"native")
+        if let file = Bundle.main.url(forResource:"WatchTogether",withExtension:"js"),
+           let script = try? String(contentsOf:file,encoding:.utf8) {
+            web.configuration.userContentController.addUserScript(WKUserScript(source:script,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
+        }
         let folder = Bundle.main.resourceURL!.appendingPathComponent("Web")
         web.loadFileURL(folder.appendingPathComponent("index.html"),allowingReadAccessTo:folder)
         return web
@@ -210,7 +214,12 @@ struct Browser: UIViewRepresentable {
         }
         func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let cmd = message.body as? [String:Any] else { return }
-            if cmd["op"] as? String == "ready" {
+            if cmd["op"] as? String == "watchRestore" {
+                let invite = UserDefaults.standard.string(forKey:"watch.host.v1") ?? ""
+                parent.web.callAsyncJavaScript("window.restoreWatch(invite)",arguments:["invite":invite],in:nil,in:.page,completionHandler:nil)
+            } else if cmd["op"] as? String == "watchSave",let value=cmd["value"] as? String,value.utf8.count < 8192 {
+                UserDefaults.standard.set(value,forKey:"watch.host.v1")
+            } else if cmd["op"] as? String == "ready" {
                 let store = parent.store
                 token = store.objectWillChange.debounce(for:.milliseconds(100),scheduler:RunLoop.main).sink { [weak self] _ in self?.sendLibrary() }
                 parent.web.callAsyncJavaScript("window.boot(data)",arguments:["data":UserDefaults.standard.string(forKey:"v2.library") ?? "{}"],in:nil,in:.page,completionHandler:nil)
