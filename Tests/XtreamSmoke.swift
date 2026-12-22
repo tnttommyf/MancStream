@@ -37,7 +37,9 @@ import Foundation
         precondition(Xtream.episodeAddress(current,parent:series,rows:[renewed])==renewed.alternate)
         for (show,slot,file,mime) in [("52","S1E3","701.mp4","video/mp4"),
                                      ("52","S2E1","702.mkv","video/x-matroska"),
-                                     ("53","S4E8","703.ts","video/mp2t")] {
+                                     ("53","S4E8","703.ts","video/mp2t"),
+                                     ("54","S1E3","701.mp4","video/mp4"),
+                                     ("54","S3E2","702.mkv","video/x-matroska")] {
             var parent=series
             parent.meta["seriesID"]=show
             parent.meta["xcID"]="xc-show-"+show
@@ -56,6 +58,15 @@ import Foundation
             precondition(http.statusCode==206 && http.mimeType==mime && bytes.count==32)
             precondition(http.value(forHTTPHeaderField:"Content-Range")?.hasPrefix("bytes 0-31/")==true)
         }
+        // Film Club control: first URL works, no alternative should be guessed.
+        var control=series
+        control.meta["seriesID"]="55"
+        control.meta["xcID"]="xc-show-55"
+        let normal=try await client.episodes(control)
+        let (_,ok)=try await URLSession.shared.data(from:normal[0].url)
+        precondition((ok as? HTTPURLResponse)?.statusCode==200)
+        precondition(Xtream.episodeAddress(normal[0],parent:control,rows:normal)==nil)
+        print("Synthetic controls: The Good Doctor S1E3 recovery and Film Club first URL")
         source.password="invalid"
         do { try await Xtream(source).authenticate();fatalError("Expected login rejection") }
         catch let e as XCFailure { precondition(e.code=="auth") }

@@ -289,7 +289,7 @@ final class Xtream {
         guard matches.count==1,let fresh=matches.first else { return nil }
         if let direct=fresh.alternate,direct != old.url {
             // Never route a retry to another known episode.
-            if candidates.contains(where: { $0.id != fresh.id && $0.url==direct }) { return nil }
+            if candidates.contains(where: { $0.id != fresh.id && ($0.url==direct || $0.url.deletingPathExtension()==direct.deletingPathExtension()) }) { return nil }
             return direct
         }
         if fresh.url != old.url { return fresh.url }
@@ -300,19 +300,20 @@ final class Xtream {
     private func episodeRetry(_ row:Row, item:Channel, failed:Channel) -> URL? {
         guard item.url==failed.url, item.id==failed.id else { return nil }
         let info=row["info"] as? Row
-        let stream=Self.text(row["stream_id"])
         let record=String(item.id.dropFirst("xc-series-".count))
-        let identifier=Self.valid(stream) && stream != "0" ? stream:record
+        // Use only IDs supplied on the matched episode, never generate neighbours.
+        let identifiers=[row["stream_id"],row["episode_id"],info?["stream_id"]].map(Self.text)
+        let identifier=identifiers.first { Self.valid($0) && $0 != "0" && $0 != record } ?? record
         guard Self.valid(identifier) else { return nil }
         var ext=item.url.pathExtension
-        if ext.isEmpty {
+        if ext.isEmpty || identifier==record {
             let fields=[row["container_extension"],row["extension"],info?["container_extension"],info?["extension"]]
             for field in fields {
                 let raw=Self.text(field).lowercased()
                 let type=String(raw.prefix { $0 != ";" }).trimmingCharacters(in:.whitespaces)
                 let normalized=["video/mp4":"mp4","video/x-matroska":"mkv","video/mp2t":"ts",
                                 "application/vnd.apple.mpegurl":"m3u8","video/webm":"webm"][type] ?? type
-                if ["mp4","mkv","ts","m3u8","webm","avi","m4v","mov"].contains(normalized) {
+                if normalized != ext.lowercased(),["mp4","mkv","ts","m3u8","webm","avi","m4v","mov"].contains(normalized) {
                     ext=normalized
                     break
                 }

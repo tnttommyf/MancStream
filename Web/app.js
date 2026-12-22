@@ -105,7 +105,8 @@ function cancel(){clearInterval(autoTimer);autoNext=null;draw()}
 function following(x){
   if(x?.kind!=='series')return
   const eps=episodes(x,items)
-  return eps[eps.indexOf(x)+1]
+  const index=eps.findIndex(y=>y.id===x.id)
+  return index<0?undefined:eps[index+1]
 }
 window.nextEpisode=id=>{const next=following(itemMap.get(id));if(next)play(next)}
 function play(x){

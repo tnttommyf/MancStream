@@ -93,7 +93,13 @@ const upcoming=['Clean Rose Gold','Clean Ice Blue','Clean Black Gold','Clean Neo
 const fullCovers=[
  ['Royal Blue','#051835','#d4eaff','#118afa'],
  ['Golden Luxury','#11100f','#ffda91','#c38737'],
- ['Lisa’s Sunflower','#041c4c','#ffda56','#197af2']
+ ['Lisa’s Sunflower','#041c4c','#ffda56','#197af2'],
+ ['Midnight Moon','#030e25','#cff0ff','#428fdd'],
+ ['Liquid Glass Luxury','#020914','#d9f3ff','#338dde'],
+ ['Christmas Luxury','#071234','#ffdb82','#c59643'],
+ ['Traditional Christmas','#27060a','#ffe19a','#bc8433'],
+ ['New Year Luxury','#040b1e','#ffda84','#d59032'],
+ ['New Year Party','#340508','#ffdf77','#ff8e31']
 ]
 function currentCover(){
  if(Number.isInteger(state.fullCover)&&fullCovers[state.fullCover])return state.fullCover

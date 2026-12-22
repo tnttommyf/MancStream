@@ -55,6 +55,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'movie_data':{'stream_id':1,'container_extension':'.mp4'},'info':{'movie_image':'/poster.jpg','tmdb_id':42}})
         elif action=='get_series':
             self.reply([{'category_id':12,'series_id':51,'name':'Example','cover':'https://example.invalid/a.jpg'}])
+        # Synthetic failure/control scenarios; no provider credentials or real episodes.
+        elif action=='get_series_info' and q.get('series_id')==['54']:
+            self.reply({'episodes':{'1':[{'id':504,'episode_id':701,'episode_num':3,'container_extension':'mp4'}],
+                                    '3':[{'id':702,'episode_num':2,'container_extension':'mp4','info':{'container_extension':'mkv'}}]}})
+        elif action=='get_series_info' and q.get('series_id')==['55']:
+            self.reply({'episodes':{'1':[{'id':701,'episode_num':1,'container_extension':'mp4'}]}})
         elif action=='get_series_info' and q.get('series_id') in (['52'],['53']):
             rows={'1':[{'id':501,'stream_id':701,'episode_num':3,'container_extension':'mp4'}],
                   '2':[{'id':702,'episode_num':1,'container_extension':'video/x-matroska'}]}

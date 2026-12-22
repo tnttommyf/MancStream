@@ -15,16 +15,36 @@ const assert=require('node:assert/strict')
    library({sources:[{id:'a',name:'test'}],selected:'a',items:['Eden S01E01','Eden S01E02','<script>'].map((name,i)=>({name,id:String(i),group:'Demo',kind:'series'}))})
  })
  assert.equal(await p.getAttribute('body','data-full'),'0')
+ const sequence=await p.evaluate(()=>{
+   const mock=['A S02E01','A S01E02','A S01E01','B S01E01','Movie'].map((name,i)=>({name,id:String(i),group:'Demo',kind:i===4?'movies':'series'}))
+   library({sources:[{id:'a',name:'test'}],selected:'a',items:mock})
+   const result=mock.map(x=>following(x)?.id||null)
+   play(mock[1])
+   const hasNext=calls.filter(c=>c.op==='play').at(-1).next
+   window.progress('1',48,120,false)
+   window.nextEpisode('1')
+   return [result,hasNext,calls.filter(c=>c.op==='play').at(-1).value,rec(itemMap.get('1')).position]
+ })
+ assert.deepEqual(sequence,[[null,'0','1',null,null],true,'0',48])
  const accents=()=>p.evaluate(()=>calls.filter(c=>c.op==='accent').length)
  const start=await accents()
  for(const width of [360,390,430]){
   await p.setViewportSize({width,height:780})
-  for(const i of [0,1,2]){
+  for(const i of [0,1,2,3,4,5,6,7,8]){
    await p.evaluate(()=>go('settings',1))
-   await p.locator('.fullOptions button').nth(i).click()
+   assert.equal(await p.locator('.fullOptions button').count(),9)
+   const choice=p.locator('.fullOptions button').nth(i)
+   await choice.locator('img').evaluate(img=>img.decode())
+   await choice.click()
+   const saved=await p.evaluate(()=>calls.filter(c=>c.op==='save').at(-1).value)
+   await p.reload()
+   await p.evaluate(s=>boot(s),saved)
+   await p.evaluate(()=>library({sources:[{id:'a',name:'test'}],selected:'a',items:['Eden S01E01','Eden S01E02','<script>'].map((name,i)=>({name,id:String(i),group:'Demo',kind:'series'}))}))
+   assert.equal(await p.getAttribute('body','data-full'),String(i))
+   assert.ok(await p.evaluate(n=>getComputedStyle(document.body,'::before').backgroundImage.includes('full-'+n+'.jpg'),i))
    await p.evaluate(()=>go('Home',null,true))
    assert.equal(await p.getAttribute('body','data-full'),String(i))
-   assert.equal(await p.evaluate(()=>JSON.parse(calls.filter(c=>c.op==='save').at(-1).value).fullCover),i)
+   assert.equal(await p.evaluate(()=>state.fullCover),i)
    assert.equal(await p.evaluate(()=>getComputedStyle(document.body,'::before').position),'fixed')
    assert.equal(await p.evaluate(()=>document.body.scrollWidth<=innerWidth),true)
    assert.equal(await p.locator('.mediaMenu button').count(),7)
@@ -46,11 +66,11 @@ const assert=require('node:assert/strict')
     assert.equal(await p.evaluate(()=>calls.filter(c=>c.op==='inlineLibrary').at(-1).value),'')
    }
    await p.locator('.mediaMenu').evaluate(e=>e.scrollLeft=0)
-   if(width===390)await p.screenshot({path:'/tmp/design'+i+'.jpg'})
+
   }
  }
  assert.equal(await accents(),start)
  assert.deepEqual(errors,[])
- console.log('Three designs × three widths passed, native accent unchanged')
+ console.log('Nine designs × three widths passed, native accent unchanged')
  }finally{await b.close()}
 })()

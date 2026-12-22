@@ -912,7 +912,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         transportIcon=icon(transportBar,PLAY,de?"Wiedergabe / Pause":"Play / pause",()->togglePlay());
         timeline=new SeekBar(this);timeline.setMax(1000);
         timeline.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
-        timeline.setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
+        if(libraryPanel==null){
+            android.graphics.drawable.GradientDrawable knob=new android.graphics.drawable.GradientDrawable();
+            knob.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            knob.setSize(dp(20),dp(20));
+            knob.setColor(android.graphics.Color.WHITE);
+            timeline.setThumb(knob);
+        }else timeline.setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
         timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onStartTrackingTouch(SeekBar s){dragging=true;}
             public void onProgressChanged(SeekBar s,int progress,boolean user){}
@@ -941,6 +947,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             TextView t=text(delta<0?"−10s":"+10s",13);t.setGravity(Gravity.CENTER);t.setTextColor(accent);
             t.setOnClickListener(v->{reveal();seek(Math.max(0,position()+delta*1000));});tools.addView(t,dp(40),-1);
         }
+        boolean nextEpisode=libraryPanel==null&&opts.optBoolean("next");
+        if(nextEpisode)icon(tools,NEXT,de?"Nächste Folge":"Next episode",()->{
+            String id=current;stopVideo(false);js("window.nextEpisode("+JSONObject.quote(id)+")");
+        });
         clockButton=text("",14);clockButton.setTextColor(accent);clockButton.setGravity(Gravity.CENTER);
         clockButton.setContentDescription(de?"Schlaftimer":"Sleep timer");
         tools.addView(clockButton,new LinearLayout.LayoutParams(0,-1,1));updateTimer();
@@ -951,7 +961,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         });
         icon(tools,FULL,de?"Vollbild":"Full screen",()->{full=!full;layoutPlayer();});
         icon(tools,SETTINGS,de?"Einstellungen":"Settings",()->preferences(opts));
-        tools.addView(new View(this),dp(40),1);
+        if(!nextEpisode)tools.addView(new View(this),dp(40),1);
         reveal();
     }
     private android.media.MediaPlayer platform;

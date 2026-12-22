@@ -1,6 +1,7 @@
 import pdfModule from './dist/pdf.txt'
 import pdfWorker from './dist/pdf.worker.txt'
 import tags from './dist/audio.txt'
+import extraCovers from './dist/extraCovers.txt'
 import skins from './dist/skins.txt'
 import html from '../static/index.html'
 import css from '../static/portal.css'
@@ -62,9 +63,16 @@ async function route(req,env){
  if(path==='/static/pdf.mjs')return page(pdfModule,'text/javascript')
  if(path==='/static/pdf.worker.mjs')return page(pdfWorker,'text/javascript')
  if(path==='/static/audio.js')return page(tags,'text/javascript')
- if(path==='/static/cover.css')return page(skins,'text/css')
+ if(path==='/static/cover.css'){
+  const n=u.searchParams.get('cover')
+  if(!/^[3-8]$/.test(n))return page(skins,'text/css')
+  const artwork=extraCovers.split('\n')[Number(n)-3]
+  return page(skins+'body[data-full="'+n+'"]{--artwork:url(data:image/jpeg;base64,'+artwork+')}','text/css')
+ }
  if(['/audio','/youtube'].includes(path)||(path==='/books'&&u.searchParams.has('inline'))){
-  const extra='<link rel="stylesheet" href="/static/cover.css">'+(path==='/audio'?'<script src="/static/audio.js"></script>':'')
+  const n=u.searchParams.get('cover')
+  const choice=!u.searchParams.has('inline')&&/^[3-8]$/.test(n)?'?cover='+n:''
+  const extra='<link rel="stylesheet" href="/static/cover.css'+choice+'">'+(path==='/audio'?'<script src="/static/audio.js"></script>':'')
   return page(html.replace('</head>',extra+'</head>'),'text/html')
  }
  if(path==='/books')return page(html,'text/html')

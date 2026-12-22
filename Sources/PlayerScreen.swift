@@ -248,10 +248,10 @@ struct PlayerScreen: View {
                     Button { step(-1) } label:{ Image(systemName:"backward.end.fill").frame(width:44,height:44) }.accessibilityLabel(tr("Previous channel","Vorheriger Sender"))
                     Button { step(1) } label:{ Image(systemName:"forward.end.fill").frame(width:44,height:44) }.accessibilityLabel(tr("Next channel","Nächster Sender"))
                 }
-                if hasNext {
+                if hasNext && channel.category == .series {
                     Button { savePosition(); session.close(); dismiss(); swipe(0) } label: {
-                        Image(systemName:"forward.end.fill")
-                    }
+                        Image(systemName:"forward.end.fill").frame(width:30,height:36)
+                    }.accessibilityLabel(tr("Next episode","Nächste Folge"))
                 }
                 Spacer()
                 Button { expanded=true;reveal() } label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}
@@ -467,10 +467,14 @@ struct PlayerScreen: View {
                         let nested=(failure?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
                         let http=item.errorLog()?.events.last?.errorStatusCode ?? 0
                         let unsupported=[-11828,-11829,-11833,-11838].contains(failure?.code ?? 0) || nested == -12938 || failure?.code == -12938
-                        let legacy=["mkv","webm","flv","wmv","avi","mpg","mpeg","ts"].contains(channel.url.pathExtension.lowercased())
-                        if channel.category != .live && !fallbackAttempted && (unsupported || legacy || stalled || http == 416) && ![401,403,404].contains(http) {
+                        let episode=channel.category == .series
+                        let candidate=episode ? ((item.asset as? AVURLAsset)?.url ?? channel.url) : channel.url
+                        let legacy=["mkv","webm","flv","wmv","avi","mpg","mpeg","ts"].contains(candidate.pathExtension.lowercased())
+                        let episodeFormat=episode && (nested == -12847 || failure?.code == -12847) && !(400...599).contains(http)
+                        if channel.category != .live && !fallbackAttempted && (unsupported || legacy || stalled || http == 416 || episodeFormat) && ![401,403,404].contains(http) {
                             fallbackAttempted=true
                             issue="AVPlayer "+String(nested ?? failure?.code ?? http)
+                            if episode && http>0 { issue+=" · HTTP "+String(http) }
                             decoderStart=Date();ready=false;buffering=true;interrupted=false
                             session.decode(from:lastPosition)
                             continue
@@ -501,7 +505,7 @@ struct PlayerScreen: View {
                         else if status>=400 { issue="HTTP "+String(status) }
                         else if [-11828,-11829,-11833,-11838].contains(error?.code ?? 0) { issue=tr("AVPlayer cannot open this format or codec.","AVPlayer kann dieses Format oder diesen Codec nicht öffnen.") }
                         else { issue=tr("Playback interrupted","Wiedergabe unterbrochen")+" · AVPlayer "+String(code ?? status) }
-                        if retries<StreamHealth.delays.count && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
+                        if !episodeFormat && retries<StreamHealth.delays.count && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
                             let delay=StreamHealth.delays[retries]
                             PlaybackSession.log.notice("Retry after \(delay,privacy:.public)s HTTP \(status,privacy:.public) AV \(code ?? 0,privacy:.public)")
                             retries+=1

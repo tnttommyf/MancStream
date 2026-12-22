@@ -2,7 +2,7 @@
 const $=q=>document.querySelector(q),area=location.pathname.slice(1),query=new URLSearchParams(location.search)
 if(query.has('lang'))localStorage.setItem('look',query.toString())
 const look=new URLSearchParams(localStorage.getItem('look')||''),de=look.get('lang')==='de',t=(en,d)=>de?d:en
-if(['audio','books','youtube'].includes(area)&&/^[012]$/.test(query.get('cover')))document.body.dataset.full=query.get('cover')
+if(['audio','books','youtube'].includes(area)&&/^[0-8]$/.test(query.get('cover')))document.body.dataset.full=query.get('cover')
 const headings={audio:t('Audiobooks','Hörbücher'),books:'E-Books',youtube:'YouTube'}
 document.documentElement.lang=de?'de':'en-GB'
 $('h1').textContent=headings[area]
