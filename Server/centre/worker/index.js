@@ -1,3 +1,5 @@
+import pdfModule from './dist/pdf.txt'
+import pdfWorker from './dist/pdf.worker.txt'
 import tags from './dist/audio.txt'
 import skins from './dist/skins.txt'
 import html from '../static/index.html'
@@ -57,9 +59,11 @@ async function route(req,env){
   return provider(req,env,u,action,link[2])
  }
  if(/^[/]api[/](account|connect|disconnect|service)[/]/.test(path))check(false,404)
+ if(path==='/static/pdf.mjs')return page(pdfModule,'text/javascript')
+ if(path==='/static/pdf.worker.mjs')return page(pdfWorker,'text/javascript')
  if(path==='/static/audio.js')return page(tags,'text/javascript')
  if(path==='/static/cover.css')return page(skins,'text/css')
- if(['/audio','/youtube'].includes(path)){
+ if(['/audio','/youtube'].includes(path)||(path==='/books'&&u.searchParams.has('inline'))){
   const extra='<link rel="stylesheet" href="/static/cover.css">'+(path==='/audio'?'<script src="/static/audio.js"></script>':'')
   return page(html.replace('</head>',extra+'</head>'),'text/html')
  }
@@ -272,13 +276,17 @@ export default {
 async function provider(req,env,u,op,name){
  const prefix=name.toUpperCase()
  const client=env[prefix+'_ID'],secret=env[prefix+'_SECRET']
- const enabled=Boolean(client&&secret&&env.OWNER_SECRET?.length>=24)
+ const missing=[]
+ if(!client?.trim())missing.push(prefix+'_ID')
+ if(!secret?.trim())missing.push(prefix+'_SECRET')
+ if(!(env.OWNER_SECRET?.length>=24))missing.push('OWNER_SECRET')
+ const enabled=missing.length===0
  if(op==='providers'){
   const r=json({enabled})
   r.headers.set('Access-Control-Allow-Origin','*')
   return r
  }
- if(!enabled&&op==='account')return json({enabled})
+ if(!enabled&&op==='account')return json({enabled,missing})
  check(enabled,503)
  const redirect_uri=u.origin+'/oauth/'+name+'/callback'
  const authorize='https://accounts.google.com/o/oauth2/v2/auth'

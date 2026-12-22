@@ -2,7 +2,7 @@
 const $=q=>document.querySelector(q),area=location.pathname.slice(1),query=new URLSearchParams(location.search)
 if(query.has('lang'))localStorage.setItem('look',query.toString())
 const look=new URLSearchParams(localStorage.getItem('look')||''),de=look.get('lang')==='de',t=(en,d)=>de?d:en
-if(['audio','youtube'].includes(area)&&/^[012]$/.test(query.get('cover')))document.body.dataset.full=query.get('cover')
+if(['audio','books','youtube'].includes(area)&&/^[012]$/.test(query.get('cover')))document.body.dataset.full=query.get('cover')
 const headings={audio:t('Audiobooks','Hörbücher'),books:'E-Books',youtube:'YouTube'}
 document.documentElement.lang=de?'de':'en-GB'
 $('h1').textContent=headings[area]
@@ -41,6 +41,14 @@ async function api(path,body){
 let lib,active,stop=()=>{},sort='added',term=''
 const inAudioApp=area==='audio'&&query.get('app')==='1'
 const inBookApp=area==='books'&&query.get('app')==='1'
+const pane=(inAudioApp||inBookApp)&&query.get('inline')
+const accessPage=pane==='access'
+const shelfPage=pane==='list'
+if(accessPage||shelfPage){
+ document.body.classList.add('embedded')
+ $('header').hidden=true
+ $('h1').hidden=true
+}
 function bookImport(){
  const picker=el('input')
  picker.type='file';picker.multiple=true;picker.hidden=true
@@ -48,6 +56,19 @@ function bookImport(){
  const open=btn(t('Import','Importieren'),()=>{picker.value='';picker.click()})
  open.style.cssText='width:100%;margin:12px 0;font-weight:700;color:var(--accent);min-height:50px'
  const progress=el('div')
+ if(shelfPage){
+  const folder=el('input')
+  folder.type='file';folder.hidden=true;folder.multiple=true
+  const android=/Android/.test(navigator.userAgent)
+  if(android)folder.accept='application/x-mancstream-folder'
+  else folder.setAttribute('webkitdirectory','')
+  if(android||'webkitdirectory' in folder)btn(t('Import folder','Ordner importieren'),()=>{folder.value='';folder.click()})
+  folder.onchange=run(async()=>{
+   const books=Array.from(folder.files).filter(f=>/[.](epub|pdf|txt|fb2|cbz)$/i.test(f.name))
+   if(!books.length)throw Error(t('No supported books','Keine unterstützten Bücher'))
+   await upload(books,'','',progress)
+  })
+ }
  picker.onchange=run(async()=>{
   const files=Array.from(picker.files)
   if(!files.length)return
@@ -123,10 +144,15 @@ function audioImport(parent){
 }
 function login(){
  main.replaceChildren()
+ if(shelfPage){
+  el('p',t('Open Settings → Library access to connect your private library.','Öffne Einstellungen → Bibliothekszugang, um deine private Bibliothek zu verbinden.'))
+  return
+ }
  if(inAudioApp||inBookApp){
   const access=el('details')
   const summary=el('summary',t('Import','Importieren'),access);summary.className='button';summary.style.cssText='display:block;text-align:center;margin:14px 0;color:var(--accent)'
-  el('p',inBookApp?t('Sign in as the owner to import e-books.','Zum Importieren von E-Books mit dem Inhaberpasswort anmelden.'):t('Sign in as the owner to import audiobooks.','Zum Importieren mit dem Inhaberpasswort anmelden.'),access)
+  if(accessPage)summary.textContent=t('Owner sign-in','Inhaberanmeldung')
+  el('p',accessPage?t('Manage both libraries with your owner password.','Mit dem Inhaberpasswort beide Bibliotheken verwalten.'):inBookApp?t('Sign in as the owner to import e-books.','Zum Importieren von E-Books mit dem Inhaberpasswort anmelden.'):t('Sign in as the owner to import audiobooks.','Zum Importieren mit dem Inhaberpasswort anmelden.'),access)
   const pw=field(t('Password','Passwort'),'password',access)
   pw.autocomplete='current-password'
   if(inAudioApp){
@@ -166,7 +192,13 @@ async function load(verified){
  stop();stop=()=>{};main.replaceChildren()
  if(window.r2Portal&&area==='youtube'){
   const status=await api('account/'+area)
-  if(!status.enabled){say(t('Provider credentials are missing','Entwicklerzugang fehlt'));return}
+  if(!status.enabled){
+   say(t('Google sign-in requires server setup.','Google-Anmeldung erfordert die Servereinrichtung.'))
+   el('p',t('Missing Cloudflare settings: ','Fehlende Cloudflare-Einstellungen: ')+(status.missing||[]).join(', '))
+   el('p',t('Enable YouTube Data API v3 and register this web client redirect URI:','YouTube Data API v3 aktivieren und diese Weiterleitungsadresse beim Webclient eintragen:'))
+   el('code',location.origin+'/oauth/youtube/callback')
+   return
+  }
   if(!status.linked){
    btn(t('Sign in with Google','Mit Google anmelden'),async()=>{
     const app=query.get('app')==='1'
@@ -179,15 +211,30 @@ async function load(verified){
  }
  try{lib=verified?.owner===true?verified:await api('library')}catch(e){if(e.code===401)return login();throw e}
  if(lib.guest&&area==='youtube')return login()
+ if(accessPage){
+  el('p',lib.owner?t('Signed in as owner','Als Inhaberin angemeldet'):t('Reader access active','Lesezugang aktiv'))
+  if(lib.guest)btn(t('Owner sign-in','Inhaberanmeldung'),login)
+  btn(t('Sign out','Abmelden'),async()=>{await api('logout',{});location.reload()})
+  if(lib.guest)return
+ }
+ if(!pane){
  $('#account').textContent=lib.guest?'':lib.name+' '
  if(lib.guest)btn(t('Owner sign-in','Inhaber-Anmeldung'),login,$('#account'))
  else
  btn(t('Log out','Abmelden'),async()=>{stop();await api('logout',{});location.reload()},$('#account'))
+ }
  if(area==='youtube')return service()
  if(lib.owner){
-  if(inAudioApp)audioImport(main)
-  if(inBookApp)bookImport()
+  const imports=shelfPage?el('details'):main
+  if(shelfPage){imports.className='imports';el('summary',t('Import','Importieren'),imports)}
+  if(inAudioApp&&!accessPage)audioImport(imports)
+  if(inBookApp){
+   const start=main.children.length
+   bookImport()
+   if(shelfPage)for(const child of Array.from(main.children).slice(start))imports.append(child)
+  }
   if(area==='books'&&window.r2Portal)discoverBooks(el('section'))
+  if(!shelfPage){
   const shared=el('details')
   el('summary',t('Library access','Bibliothekszugang'),shared)
   if(lib.address){
@@ -203,6 +250,8 @@ async function load(verified){
     try{await api('reader',{name,enabled:box.checked});await load()}
     catch(e){box.checked=!box.checked;box.disabled=false;throw e}
    })
+  }
+  if(accessPage){shared.open=true;return}
   }
   if(!inAudioApp&&!inBookApp){
   const panel=el('details');el('summary',t('Import','Importieren'),panel)
@@ -223,6 +272,7 @@ async function load(verified){
   rows.sort((a,b)=>['added','stamp'].includes(sort)?b[sort]-a[sort]:String(a.details[sort]||'').localeCompare(b.details[sort]||'',undefined,{numeric:true}))
   if(!rows.length)el('p',t('No matching shared books yet.','Noch keine passenden freigegebenen Bücher.'),list)
   for(const b of rows){
+   if(shelfPage){libraryRow(b,list);continue}
    const a=el('article','',list)
    if(b.details.cover){const img=el('img','',a);img.loading='lazy';img.src='/api/cover/'+b.id}
    const d=el('div','',a)
@@ -250,6 +300,11 @@ async function upload(files,book='',group='',parent=main){
    const res=await api('upload/'+id+'?offset='+pos,block)
    if(res.duplicate)duplicates++
    if(res.needsCover&&tags.cover)await api('cover/'+res.book,tags.cover)
+   if(res.needsCover&&area==='books'&&shelfPage){
+    const cover=embeddedCover(file)
+    const image=await cover.catch(()=>null)
+    if(image)await api('cover/'+res.book,image).catch(()=>{})
+   }
    pos+=block.size;meter.value=pos/file.size
   }while(pos<file.size)
  }
@@ -263,7 +318,7 @@ function edit(b){
   fields[k]=field(l,k==='description'?'textarea':'text');fields[k].value=b.details[k]||''
  }
  const cover=field('Cover (JPEG, PNG)','file')
- const shared=area==='audio'&&window.r2Portal?field(t('Share with library readers','Für Bibliotheksnutzer freigeben'),'checkbox'):null
+ const shared=!shelfPage&&area==='audio'&&window.r2Portal?field(t('Share with library readers','Für Bibliotheksnutzer freigeben'),'checkbox'):null
  if(shared)shared.checked=b.shared!==false
  const users=lib.users.filter(n=>!lib.readers.includes(n)||b.grants.includes(n)).map(name=>{const box=field(name,'checkbox');box.checked=b.grants.includes(name);return {box,name}})
  btn(t('Save','Speichern'),async()=>{
@@ -359,6 +414,10 @@ async function openBook(b){
   markList(jump);jump(d)
  }else{
   const path='/api/file/'+b.files[0].id
+  if(shelfPage&&/\.pdf$/i.test(b.files[0].name)){
+   link(t('Offline download','Offline-Download'),path+'?download=1')
+   return readPDF(path,d,save)
+  }
   if(b.files[0].name.toLowerCase().endsWith('.pdf'))link(t('Original PDF','Original-PDF'),path)
   if(window.r2Portal&&/\.pdf$/i.test(b.files[0].name)){
    link(t('Offline download','Offline-Download'),path+'?download=1');return
@@ -512,4 +571,65 @@ async function discoverBooks(panel){
    sort='added';term='';say(t('Books added','Bücher übernommen'));await load()
   }finally{add.disabled=false}
  },panel)
+}
+
+function libraryRow(b,list){
+ const row=el('article','',list);row.className='libraryRow'
+ const open=btn('',()=>openBook(b),row);open.className='readTitle'
+ const spine=el('span','',open);spine.className='spine'
+ const title=b.details.title||b.files[0]?.name||'–'
+ spine.textContent=title.slice(0,1).toUpperCase()
+ if(b.details.cover){
+  const img=el('img','',spine);img.alt='';img.loading='lazy'
+  img.onerror=()=>img.remove()
+  img.src='/api/cover/'+b.id
+ }
+ const text=el('span','',open)
+ el('strong',title,text)
+ if(b.details.author)el('small',b.details.author,text)
+ if(area==='audio'){
+  const seconds=b.files.reduce((n,f)=>n+Number(f.seconds||0),0)
+  const info=[b.details.narrator,seconds>0?Math.floor(seconds/3600)+':'+String(Math.floor(seconds/60)%60).padStart(2,'0')+':'+String(Math.floor(seconds)%60).padStart(2,'0'):''].filter(Boolean)
+  if(info.length)el('small',info.join(' · '),text)
+ }
+ if(!lib.owner)return
+ const editButton=btn('',()=>edit(b),row);editButton.className='pencil'
+ editButton.setAttribute('aria-label',t('Edit ','Bearbeiten ')+title)
+ editButton.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l5-1 12-12-4-4L5 15zM14 6l4 4M5 15l4 4"/></svg>'
+}
+
+async function readPDF(path,state,save){
+ const block=el('section')
+ const moduleURL='/static/pdf.mjs'
+ const pdf=await import(moduleURL)
+ if(!block.isConnected)return
+ pdf.GlobalWorkerOptions.workerSrc='/static/pdf.worker.mjs'
+ const task=pdf.getDocument({url:path,isEvalSupported:false,useWasm:false,disableAutoFetch:true,disableStream:true})
+ let renderer
+ stop=()=>{renderer?.cancel();task.destroy().catch(()=>{})}
+ const doc=await task.promise
+ if(!block.isConnected)return
+ const prev=btn(t('Previous','Zurück'),()=>show(state.page-1),block)
+ const count=el('span','',block)
+ const next=btn(t('Next','Weiter'),()=>show(state.page+1),block)
+ const canvas=el('canvas','',block)
+ canvas.style.cssText='display:block;width:100%;margin-top:10px'
+ async function show(index){
+  if(index<0||index>=doc.numPages)return
+  prev.disabled=next.disabled=true
+  try{
+   const sheet=await doc.getPage(index+1)
+   if(!block.isConnected)return
+   const size=sheet.getViewport({scale:1})
+   const scale=Math.min(1800/Math.max(size.width,size.height),block.clientWidth*Math.max(2,devicePixelRatio)/size.width)
+   const viewport=sheet.getViewport({scale})
+   canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height)
+   renderer=sheet.render({canvasContext:canvas.getContext('2d'),viewport})
+   await renderer.promise
+   sheet.cleanup()
+   count.textContent=' '+(index+1)+' / '+doc.numPages+' '
+   state.page=index;save()
+  }finally{prev.disabled=state.page===0;next.disabled=state.page===doc.numPages-1}
+ }
+ await show(Math.max(0,Math.min(state.page||0,doc.numPages-1)))
 }

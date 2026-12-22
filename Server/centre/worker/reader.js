@@ -69,3 +69,35 @@ async function duration(file){
  })}finally{URL.revokeObjectURL(url)}
 }
 window.r2Portal={duration,bookPages}
+
+// Extract only metadata and the publisher-designated image. Skip large or
+// ambiguous archives without interrupting an otherwise successful import.
+async function embeddedCover(file){
+ if(!/[.](epub|cbz)$/i.test(file.name)||file.size>32*1024*1024)return
+ const data=new Uint8Array(await file.arrayBuffer())
+ const get=(name,limit)=>unzipSync(data,{filter:e=>e.name===name&&e.originalSize<=limit})[name]
+ const xml=name=>{
+  const raw=get(name,512*1024)
+  if(!raw)return
+  return new DOMParser().parseFromString(new TextDecoder().decode(raw),'application/xml')
+ }
+ let image
+ if(/[.]epub$/i.test(file.name)){
+  const path=xml('META-INF/container.xml')?.querySelector('rootfile')?.getAttribute('full-path')
+  if(!path)return
+  const opf=xml(path)
+  const id=opf?.querySelector('meta[name="cover"]')?.getAttribute('content')
+  const cover=opf?.querySelector('item[properties~="cover-image"]')||
+    (id&&Array.from(opf?.querySelectorAll('item')||[]).find(x=>x.getAttribute('id')===id))
+  const href=cover?.getAttribute('href')
+  if(!href)return
+  image=decodeURIComponent(new URL(href,'https://archive.invalid/'+path).pathname.slice(1))
+ }else{
+  const names=[]
+  unzipSync(data,{filter:e=>{if(/[.](jpg|jpeg|png)$/i.test(e.name)&&!e.name.startsWith('__MACOSX/'))names.push(e.name);return false}})
+  image=names.sort((a,b)=>a.localeCompare(b,'en',{numeric:true}))[0]
+ }
+ if(!image)return
+ const raw=get(image,5*1024*1024)
+ if(raw&&(raw[0]===137||raw[0]===255))return new Blob([raw])
+}

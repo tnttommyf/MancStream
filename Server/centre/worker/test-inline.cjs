@@ -1,0 +1,72 @@
+const {chromium}=require('playwright')
+const {Miniflare}=require('miniflare')
+const fs=require('node:fs')
+const secret=require('crypto').randomBytes(32).toString('hex')
+const mf=new Miniflare({modules:true,script:fs.readFileSync(__dirname+'/dist/standalone/index.js','utf8'),r2Buckets:['LIBRARY'],bindings:{OWNER_SECRET:secret},compatibilityDate:'2025-09-01'})
+;(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']})
+ try{
+ async function browser(path){
+ const p=await b.newPage({viewport:{width:375,height:812}})
+ p.setDefaultTimeout(5000)
+ p.on('pageerror',e=>console.log(e.message))
+ let cookie=''
+ await p.route('https://localhost/**',async route=>{
+ const req=route.request()
+ const r=await mf.dispatchFetch(req.url(),{method:req.method(),headers:{...req.headers(),cookie},body:req.postDataBuffer()||undefined})
+ if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0]
+ await route.fulfill({status:r.status,headers:Object.fromEntries(r.headers),body:Buffer.from(await r.arrayBuffer())})
+ })
+ await p.goto(path);return p
+ }
+ const assert=require('node:assert/strict')
+ const url=area=>'https://localhost/'+area+'?lang=de&app=1&cover=2&inline=list'
+ const account='https://localhost/audio?lang=de&app=1&inline=access'
+ const p=await browser(url('books'))
+ await p.getByText('Öffne Einstellungen',{exact:false}).waitFor()
+ assert.equal(await p.locator('input[type=password]').count(),0)
+ await p.goto(account)
+ await p.getByText('Inhaberanmeldung',{exact:true}).click()
+ await p.locator('input[type=password]').first().fill(secret)
+ await p.getByText('Anmelden',{exact:true}).click()
+ await p.getByText('Als Inhaberin angemeldet').waitFor()
+ const address=await p.locator('input[type=password]').inputValue()
+ for(const area of ['books','audio']){
+  await p.goto(url(area))
+  await p.locator('.imports summary').click()
+  const file=area==='books'?'Roman.txt':'Kapitel.mp3'
+  await p.locator('input[type=file]').first().setInputFiles({name:file,mimeType:area==='books'?'text/plain':'audio/mpeg',buffer:Buffer.from('fixture '+file)})
+  await p.locator('.pencil').first().click()
+  await p.locator('input[type=text]').nth(1).fill('Autor')
+  await p.getByText('Speichern',{exact:true}).click()
+  await p.locator('.readTitle small').first().waitFor()
+  assert.equal(await p.locator('header').isVisible(),false)
+  assert.equal(await p.locator('body').getAttribute('data-full'),'2')
+  assert.equal(await p.locator('.readTitle').count(),1)
+  await p.locator('.readTitle').first().click()
+  await p.getByText('Bibliothek',{exact:true}).waitFor()
+ }
+ if(process.env.TEST_PDF){
+  await p.goto(url('books'))
+  await p.locator('.imports summary').click()
+  await p.locator('input[type=file]').first().setInputFiles(process.env.TEST_PDF)
+  await p.getByText('inline-book234',{exact:true}).click()
+  await p.getByText('1 / 2',{exact:true}).waitFor()
+  await p.getByText('Weiter',{exact:true}).click()
+  await p.getByText('2 / 2',{exact:true}).waitFor()
+  console.log('PDF rendered in place and changed pages')
+ }
+ const g=await browser(account)
+ await g.getByText('Mit privater Adresse öffnen').click()
+ await g.locator('input[type=password]').last().fill(address)
+ await g.getByText('Bibliothek öffnen').click()
+ await g.getByText('Lesezugang aktiv').waitFor()
+ for(const area of ['books','audio']){
+  await g.goto(url(area))
+  await g.locator('.readTitle').first().waitFor()
+  assert.equal(await g.locator('.pencil,input[type=file],.imports').count(),0)
+  assert.equal(await g.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+ }
+ console.log('Both private inline shelves, central login, automatic reader access and owner-only pencil passed')
+ }finally{await b.close();await mf.dispose()}
+})()

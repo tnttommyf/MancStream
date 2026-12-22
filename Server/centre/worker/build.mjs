@@ -6,3 +6,8 @@ const {writeFileSync}=await import('node:fs')
 const style=readFileSync('cover.css','utf8')
 writeFileSync('dist/skins.txt',style+[0,1,2].map(n=>
  'body[data-full="'+n+'"]{--artwork:url(data:image/jpeg;base64,'+readFileSync('../../../Web/full-'+n+'.jpg').toString('base64')+')}').join('\n'))
+import {createRequire} from 'node:module'
+const resolve=createRequire(import.meta.url).resolve
+for(const asset of ['pdf','pdf.worker']){
+ writeFileSync('dist/'+asset+'.txt',readFileSync(resolve('pdfjs-dist/legacy/build/'+asset+'.min.mjs')))
+}
