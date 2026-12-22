@@ -178,6 +178,10 @@ final class Xtream {
             name=parent.name+" S"+(s.isEmpty ? season : s)+"E"+(number.isEmpty ? id : number)+" "+Self.text(row["title"])
             logo=artwork(info?["movie_image"]) ?? logo ?? parent.logo
             meta["parentID"]=parent.id
+            let seasonNumber=s.isEmpty ? season : s
+            if Self.valid(seasonNumber),Self.valid(number),let sn=Int(seasonNumber),let ep=Int(number) {
+                meta["episodeSlot"]="S"+String(sn)+"E"+String(ep)
+            }
         }
         for (src,dest) in [("added","added"),("last_modified","modified"),("epg_channel_id","tvg-id"),("year","year"),("releaseDate","release"),("cast","cast"),("director","director"),("plot","plot")] {
             let value=Self.text(row[src])
@@ -260,6 +264,32 @@ final class Xtream {
             return updated?.alternate ?? (updated?.url.pathExtension.isEmpty == false ? updated?.url:nil)
         }
         return nil
+    }
+    // Only use fresh links from the same series. Older cached entries have
+    // the generated S…E… prefix but no explicit slot.
+    static func episodeAddress(_ old:Channel,parent:Channel,rows:[Channel],cached:URL?=nil) -> URL? {
+        guard old.meta["parentID"]==parent.id else { return nil }
+        let candidates=rows.filter { $0.meta["parentID"]==parent.id }
+        let prefix=parent.name+" "
+        var slot=old.meta["episodeSlot"]
+        if slot==nil,old.name.hasPrefix(prefix) {
+            let label=String(old.name.dropFirst(prefix.count).prefix { $0 != " " })
+            if label.range(of:"^S[0-9]+E[0-9]+$",options:.regularExpression) != nil {
+                slot=label
+            }
+        }
+        let exact=candidates.filter { $0.id==old.id }
+        let matches:[Channel]
+        if exact.count==1,let row=exact.first,
+           slot==nil || row.meta["episodeSlot"]==nil || row.meta["episodeSlot"]==slot {
+            matches=exact
+        } else if let slot {
+            matches=candidates.filter { $0.meta["episodeSlot"]==slot }
+        } else { return nil }
+        guard matches.count==1,let fresh=matches.first else { return nil }
+        if let direct=fresh.alternate,direct != old.url { return direct }
+        if fresh.url != old.url { return fresh.url }
+        return fresh.id==old.id && cached != old.url ? cached:nil
     }
     func episodes(_ parent:Channel) async throws -> [Channel] {
         guard let id=parent.meta["seriesID"],Self.valid(id) else { throw XCFailure("format") }

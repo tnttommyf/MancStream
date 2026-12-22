@@ -21,6 +21,20 @@ import Foundation
         precondition(episodes.first?.url.lastPathComponent=="91.mp4")
         precondition(items[1].url.lastPathComponent=="1.mkv")
         precondition(episodes.first?.url.absoluteString.contains("/series/")==true)
+        let current=episodes[0]
+        var old=Channel(name:current.name,group:current.group,url:URL(string:"https://example.invalid/old.mp4")!,logo:nil,meta:current.meta)
+        old.meta["episodeSlot"]=nil
+        old.meta["xcID"]="xc-series-77"
+        precondition(Xtream.episodeAddress(old,parent:series,rows:episodes)==current.url)
+        precondition(Xtream.episodeAddress(old,parent:series,rows:[current,current])==nil)
+        precondition(Xtream.episodeAddress(old,parent:items[0],rows:episodes)==nil)
+        precondition(Xtream.episodeAddress(current,parent:series,rows:episodes)==nil)
+        var wrong=current
+        wrong.meta["episodeSlot"]="S2E4"
+        precondition(Xtream.episodeAddress(old,parent:series,rows:[wrong])==nil)
+        var renewed=current
+        renewed.alternate=URL(string:"https://example.invalid/fresh.mp4")
+        precondition(Xtream.episodeAddress(current,parent:series,rows:[renewed])==renewed.alternate)
         source.password="invalid"
         do { try await Xtream(source).authenticate();fatalError("Expected login rejection") }
         catch let e as XCFailure { precondition(e.code=="auth") }

@@ -108,7 +108,12 @@ struct Shell: View {
                 playerTitle=command["title"] as? String ?? ""
                 favouriteIDs=command["favourites"] as? [String] ?? []
                 playerStations=target.category == .live ? store.channels.filter { $0.category == .live } : []
-                playing=target
+                var resolved=target
+                // A cached episode direct link can expire. Resolve it only on failure.
+                if target.meta["parentID"] != nil,store.selected?.kind == .provider {
+                    resolved.alternate=nil
+                }
+                playing=resolved
             case "seek":
                 if let p = command["seconds"] as? Double {
                     NotificationCenter.default.post(name:Notification.Name("MancSeek"),object:p)
@@ -150,9 +155,11 @@ struct Shell: View {
             PlayerScreen(channel:item,stations:playerStations,resolve:{ channel in
                 guard let source=store.selected,source.kind == .provider else {return nil}
                 let client=try? Xtream(source)
-                if let parentID=channel.meta["parentID"],let parent=store.channel(parentID),
-                   let rows=try? await client?.episodes(parent),let next=rows.first(where:{$0.id==channel.id}){
-                    return next.alternate ?? next.url
+                if let parentID=channel.meta["parentID"] {
+                    let cached=store.channel(channel.id)?.alternate
+                    guard let parent=store.channel(parentID),
+                          let rows=try? await client?.episodes(parent) else { return cached }
+                    return Xtream.episodeAddress(channel,parent:parent,rows:rows,cached:cached)
                 }
                 return try? await client?.recovery(channel)
             },favourites:favouriteIDs,measure:{ id,elapsed in
