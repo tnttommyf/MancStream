@@ -24,7 +24,7 @@ struct AudioLibrary: View, Identifiable {
     }
 }
 
-private struct AudioPortal: UIViewRepresentable {
+struct AudioPortal: UIViewRepresentable {
     let url: URL
     @MainActor final class Guard: NSObject, WKNavigationDelegate, WKUIDelegate, ASWebAuthenticationPresentationContextProviding, WKDownloadDelegate {
         private var login: ASWebAuthenticationSession?
@@ -80,7 +80,7 @@ private struct AudioPortal: UIViewRepresentable {
                         decisionHandler(.cancel);UIApplication.shared.open(url);return
                     }
                 }
-                if webView.url?.path=="/audio" && url.host==webView.url?.host && url.path.hasPrefix("/api/file/") && url.query=="download=1" {
+                if ["/audio","/books"].contains(webView.url?.path ?? "") && url.host==webView.url?.host && url.path.hasPrefix("/api/file/") && url.query=="download=1" {
                     decisionHandler(.download);return
                 }
             }
@@ -101,6 +101,12 @@ private struct AudioPortal: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         let browser = WKWebView(frame:.zero,configuration:config)
+        if url.path != "/youtube" {
+            browser.isOpaque=false
+            browser.backgroundColor = .clear
+            browser.scrollView.backgroundColor = .clear
+            browser.scrollView.contentInsetAdjustmentBehavior = .never
+        }
         browser.navigationDelegate = context.coordinator
         browser.uiDelegate = context.coordinator
         browser.load(URLRequest(url:url))

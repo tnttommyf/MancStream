@@ -16,6 +16,7 @@ private extension WKWebView {
 
 struct Shell: View {
     @EnvironmentObject var store: LibraryStore
+    @State private var inlineLibrary: (url:URL,top:CGFloat,bottom:CGFloat)?
     @State private var audioLibrary: AudioLibrary?
     @State private var guide = false
     @State private var importing = false
@@ -44,6 +45,11 @@ struct Shell: View {
             switch command["op"] as? String {
             case "radio": CentreRadio.shared.tune(value,web:web)
             case "radioTimer": CentreRadio.shared.timer(Int(value) ?? 0)
+            case "inlineLibrary":
+                if let url=URL(string:value),AudioLibrary.allowed(url),url.path != "/youtube",
+                   let t=command["top"] as? Double,let b=command["bottom"] as? Double,t>=0,b<=1,t<b {
+                    inlineLibrary=(url,CGFloat(t),CGFloat(b))
+                } else { inlineLibrary=nil }
             case "audioLibrary": if let url=URL(string:value), AudioLibrary.allowed(url) { audioLibrary=AudioLibrary(url:url) }
             case "mediaLink": if let url=URL(string:value), url.scheme=="https" { UIApplication.shared.open(url) }
             case "accent": UserDefaults.standard.set(value,forKey:"accent")
@@ -115,6 +121,15 @@ struct Shell: View {
                 URLCache.shared.removeAllCachedResponses()
                 web.configuration.websiteDataStore.removeData(ofTypes:[WKWebsiteDataTypeDiskCache,WKWebsiteDataTypeMemoryCache],modifiedSince:.distantPast,completionHandler:{})
             default: break
+            }
+        }
+        .overlay {
+            if let panel=inlineLibrary {
+                GeometryReader { bounds in
+                    AudioPortal(url:panel.url).id(panel.url)
+                        .frame(width:bounds.size.width,height:bounds.size.height*(panel.bottom-panel.top))
+                        .offset(y:bounds.size.height*panel.top)
+                }
             }
         }
         }

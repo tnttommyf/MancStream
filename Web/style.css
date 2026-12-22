@@ -206,3 +206,7 @@ body[data-full] progress{appearance:none;height:6px;border:0;border-radius:8px;o
 body[data-full] progress::-webkit-progress-bar{background:var(--glass);box-shadow:inset 0 1px 2px #000}
 body[data-full] progress::-webkit-progress-value{background:linear-gradient(90deg,var(--glow),var(--accent),var(--shine))}
 body[data-full] .tile .cover{box-shadow:0 2px 6px black,inset 0 0 3px var(--rim)}
+
+main[data-page=shelf] #shelfTitle{margin:0;padding:0 4px 8px}
+main[data-page=shelf] #shelfTitle h2{margin:0}
+body:has(main[data-page=shelf]){overflow:hidden}

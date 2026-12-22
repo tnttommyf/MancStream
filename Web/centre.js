@@ -87,25 +87,45 @@ function germanInfo(x){
 function openArea(k){
  if(!mediaNames[k])return go('kind',k)
  const audioOrigin='https://mancstream.tnttommy-f.workers.dev'
- if(k==='youtube'||k==='audio'||k==='books'&&(!state.mediaOrigin||state.mediaOrigin===audioOrigin)){
-   const u=new URL('/'+k,audioOrigin)
+ if(k==='audio'||k==='books')return go('shelf',k)
+ if(k==='youtube'){
+   const u=new URL('/youtube',audioOrigin)
    u.searchParams.set('lang',state.de?'de':'en')
    u.searchParams.set('app','1')
    for(const key of ['accent','base','glow'])u.searchParams.set(key,document.body.style.getPropertyValue('--'+key))
-   if(k!=='books'&&currentCover()>=0)u.searchParams.set('cover',currentCover())
-   if(k!=='youtube'&&state.mediaOrigin===audioOrigin)u.hash=state.libraryFragment||''
+   if(currentCover()>=0)u.searchParams.set('cover',currentCover())
    return send('audioLibrary',u.href)
- }
- if(state.mediaOrigin&&['books','audio'].includes(k)){
-   try{
-     const u=new URL('/'+k,state.mediaOrigin)
-     if(u.protocol==='https:'&&u.origin===state.mediaOrigin){
-       u.hash=state.libraryFragment||''
-       u.searchParams.set('lang',state.de?'de':'en')
-       for(const key of ['accent','base','glow'])u.searchParams.set(key,document.body.style.getPropertyValue('--'+key))
-       return send('mediaLink',u.href)
-     }
-   }catch{}
  }
  go('media',k)
 }
+
+// Reserve just the space between the real header and navigation. The hosted
+// document gets no access to the shell's native command bridge.
+let libraryBounds
+function libraryPage(){
+ const label=param==='access'?t('Library access','Bibliothekszugang'):param==='audio'?t('Audiobooks','Hörbücher'):'E-Books'
+ return '<div class="line" id="shelfTitle"><h2>'+label+'</h2></div>'
+}
+function positionLibrary(){
+ const title=document.getElementById('shelfTitle')
+ if(!title){
+  if(libraryBounds){send('inlineLibrary');libraryBounds=null}
+  return
+ }
+ const origin='https://mancstream.tnttommy-f.workers.dev'
+ const u=new URL(param==='books'?'/books':'/audio',origin)
+ u.searchParams.set('lang',state.de?'de':'en')
+ u.searchParams.set('app','1')
+ u.searchParams.set('inline',param==='access'?'access':'list')
+ for(const key of ['accent','base','glow'])u.searchParams.set(key,document.body.style.getPropertyValue('--'+key))
+ if(currentCover()>=0)u.searchParams.set('cover',currentCover())
+ if(state.mediaOrigin===origin&&param!=='access')u.hash=state.libraryFragment||''
+ const top=Math.max(0,(title.getBoundingClientRect().bottom+scrollY)/innerHeight)
+ const bottom=Math.min(1,nav.getBoundingClientRect().top/innerHeight)
+ const next=JSON.stringify([u.href,top,bottom])
+ if(next!==libraryBounds){
+  libraryBounds=next
+  send('inlineLibrary',u.href,{top,bottom})
+ }
+}
+window.addEventListener('resize',()=>{if(libraryBounds)positionLibrary()})

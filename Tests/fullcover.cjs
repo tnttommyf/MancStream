@@ -35,6 +35,16 @@ const assert=require('node:assert/strict')
    assert.match(await p.evaluate(()=>calls.at(-1).value),/youtube\?/)
    await p.locator('.mediaMenu .audio').click()
    assert.match(await p.evaluate(()=>calls.at(-1).value),/audio\?/)
+   for(const kind of ['audio','books']){
+    if(kind==='books')await p.locator('.mediaMenu .books').click()
+    const frame=await p.evaluate(()=>calls.filter(c=>c.op==='inlineLibrary').at(-1))
+    assert.ok(frame.top>0&&frame.top<frame.bottom&&frame.bottom<1)
+    assert.equal(new URL(frame.value).pathname,'/'+kind)
+    assert.equal(await p.locator('header').count(),1)
+    assert.equal(await p.locator('nav button').count(),4)
+    await p.locator('nav button').first().click()
+    assert.equal(await p.evaluate(()=>calls.filter(c=>c.op==='inlineLibrary').at(-1).value),'')
+   }
    await p.locator('.mediaMenu').evaluate(e=>e.scrollLeft=0)
    if(width===390)await p.screenshot({path:'/tmp/design'+i+'.jpg'})
   }

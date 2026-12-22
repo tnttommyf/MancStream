@@ -250,13 +250,14 @@ function settingsPanel(){
 }
 function content(){
   switch(page){
+    case 'shelf':return libraryPage()
     case 'media':return mediaPage(param)
     case 'seen':return watchedPanel(true)
     case 'guide':return guideList()
     case 'Home':return home()
     case 'preset':return presetEditor(param)
     case 'settings':return '<h1>'+settings()[param]+'</h1>'+settingsPanel()
-    case 'menu':return '<h1>'+tabs()[3]+'</h1>'+settings().map((s,i)=>button(s+' ›',()=>go('settings',i),'wide')).join('')
+    case 'menu':return '<h1>'+tabs()[3]+'</h1>'+settings().map((s,i)=>button(s+' ›',()=>go('settings',i),'wide')).join('')+button(t('Library access','Bibliothekszugang')+' ›',()=>go('shelf','access'),'wide')
     case 'kind':return catalogue()
     case 'search':return search(items)
     case 'list':{
@@ -287,6 +288,7 @@ function draw(){
     const dest=['Home','watch','suggest','menu'][i]
     return button(icon(dest.toLowerCase())+s,()=>go(dest,null,true),page===dest?'on':'')
   }).join('')
+  if(page==='shelf'||libraryBounds)positionLibrary()
 }
 document.addEventListener('change',e=>{
   const v=e.target.value

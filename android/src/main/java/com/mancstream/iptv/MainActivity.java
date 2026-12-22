@@ -402,10 +402,29 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             return;
         }
     }
+    private LibraryPane inlineLibrary;
+    private void libraryFrame(String address,double top,double bottom){
+        android.net.Uri uri=android.net.Uri.parse(address);
+        boolean visible=AudioLibraryActivity.allowed(uri)&&!"/youtube".equals(uri.getPath())&&top>=0&&bottom<=1&&bottom>top;
+        if(inlineLibrary!=null&&(!visible||!inlineLibrary.url.equals(uri))){
+            inlineLibrary.close();
+            inlineLibrary=null;
+        }
+        if(!visible)return;
+        if(inlineLibrary==null){
+            inlineLibrary=new LibraryPane(this,uri);
+            root.addView(inlineLibrary.browser,root.indexOfChild(web)+1);
+        }
+        int height=web.getHeight();
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(web.getWidth(),(int)((bottom-top)*height));
+        lp.topMargin=(int)Math.round(top*height);
+        inlineLibrary.browser.setLayoutParams(lp);
+    }
     void command(JSONObject o)throws Exception{
         String value=o.optString("value");
         switch(o.getString("op")){
             case "radio":case "radioTimer":RadioService.command(this,o.getString("op"),value,o.optString("name"));break;
+            case "inlineLibrary": libraryFrame(value,o.optDouble("top"),o.optDouble("bottom"));break;
             case "audioLibrary": startActivity(new Intent(this,AudioLibraryActivity.class).setData(android.net.Uri.parse(value)));break;
             case "mediaLink":if(value.startsWith("https://"))startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(value)));break;
             case "ready":
@@ -504,6 +523,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==401||request==402){
+            if(inlineLibrary!=null)inlineLibrary.result(request,result,data);
+            return;
+        }
         if(result!=RESULT_OK||(request!=1&&request!=2)||data==null)return;
         io.execute(()->{
             try{
