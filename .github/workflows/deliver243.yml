@@ -1,0 +1,189 @@
+name: Live HLS 243
+on:
+  push:
+    branches: [delivery/live243]
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - run: |
+          for size in 1280x720 640x360; do
+            mkdir -p "$size"
+            ffmpeg -loglevel error -f lavfi -i "color=c=navy:s=$size:r=25,drawtext=text=%{n}:fontsize=40:x=100:y=50:fontcolor=white" -f lavfi -i sine=frequency=440 -t 1980 -c:v libx264 -preset ultrafast -threads 3 -g 50 -sc_threshold 0 -c:a aac -b:a 64k -hls_time 2 -hls_list_size 0 -hls_flags single_file -f hls "$size/rolling.m3u8"
+            head -9 "$size/rolling.m3u8"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixtures
+          path: '*x*/rolling.*'
+  simulator:
+    needs: media
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [1280x720, 640x360]
+    runs-on: macos-15-intel
+    timeout-minutes: 65
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+      - run: cp ${{ matrix.size }}/rolling.* Tests/Media/
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - name: Exercise internal decoder against range server
+        run: |
+          # Match the simulator to the selected SDK. iOS 18.5 simulator lacks the Swift WebKit overlay.
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
+          export SDK=$(xcrun --sdk iphonesimulator --show-sdk-version | tr . -)
+          sed -i '' 's/second in 0..<90 {/second in 0..<1805 {/;s/advances,78/advances,1790/' Tests/DecoderTests.swift
+          sed -n '/private static func atEpisodeEnd/,/^    }/p' Sources/PlayerScreen.swift | sed 's/private static func/func/' >/tmp/ends.swift
+          cat >>/tmp/ends.swift <<'END'
+          for _ in 0..<3 {
+              assert(atEpisodeEnd(2700,2700,2700,2699,1.3))
+              assert(!atEpisodeEnd(901,2700,2700,900,1))
+              assert(!atEpisodeEnd(901,901,2700,900,1))
+              assert(!atEpisodeEnd(2700,2700,2700,900,1))
+              assert(!atEpisodeEnd(2700,2700,2700,2699,10))
+              assert(!atEpisodeEnd(2700,.nan,2700,2699,1))
+          }
+          print("SYNC_METRIC episode guard OK")
+          END
+          swift /tmp/ends.swift
+          cat Tests/simulator.yml >>project.yml
+          xcodegen generate
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys,os; rows=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(rows,key=lambda k:k.endswith("iOS-"+os.environ["SDK"]),reverse=True) if "iOS-26" in k for d in rows[k] if d["name"].startswith("iPhone")))')
+          python3 Tests/samples.py &
+          trap 'kill $!' EXIT
+          set -o pipefail
+          xcodebuild -project MancStream.xcodeproj -scheme DecoderCheck -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO -only-testing:DecoderTests/DecoderTests/testRollingLive test | tee /tmp/playback.log
+          grep 'SYNC_METRIC' /tmp/playback.log | while read -r line; do echo "::notice::$line"; done
+
+  device:
+    needs: media
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [1280x720, 640x360]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+      - run: cp ${{ matrix.size }}/rolling.* Tests/Media/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Enable emulator with the release network policy
+        run: |
+          cat >android/src/androidTest/java/com/mancstream/iptv/Auto243Test.java <<'END'
+          package com.mancstream.iptv;
+
+          import androidx.test.core.app.ActivityScenario;
+          import androidx.media3.common.Player;
+          import androidx.media3.exoplayer.ExoPlayer;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+          import org.json.JSONObject;
+          import org.junit.Test;
+          import static org.junit.Assert.*;
+
+          public class Auto243Test {
+              private static void waitFor(java.util.function.BooleanSupplier check) throws Exception {
+                  android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                  java.util.concurrent.atomic.AtomicBoolean ok=new java.util.concurrent.atomic.AtomicBoolean();
+                  for(int i=0;i<200;i++){
+                      inst.runOnMainSync(()->ok.set(check.getAsBoolean()));
+                      if(ok.get())return;
+                      Thread.sleep(100);
+                  }
+                  fail("Video state did not settle");
+              }
+              @Test public void automaticPipAndWake() throws Exception {
+                  try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+                      android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                      MainActivity[] ref=new MainActivity[1];
+                      app.onActivity(a->ref[0]=a);
+                      MainActivity a=ref[0];
+                      Thread.sleep(5000);
+                      app.onActivity(v->{try{v.selected="local";v.sources.put("local",new JSONObject().put("name","Fixture").put("kind","provider").put("allowHTTP",true));}catch(Exception e){throw new AssertionError(e);}});
+                      assertTrue(MainActivity.atEpisodeEnd(2700000,2700000,2700000,2699100,1000));
+                      assertFalse(MainActivity.atEpisodeEnd(901000,2700000,2700000,900000,1000));
+                      assertFalse(MainActivity.atEpisodeEnd(901000,901000,2700000,900000,1000));
+                      assertFalse(MainActivity.atEpisodeEnd(2700000,2700000,2700000,900000,1000));
+                      assertFalse(MainActivity.atEpisodeEnd(2700000,2700000,2700000,2699000,10000));
+                      for(int i=0;i<4;i++){
+                          final int n=i;
+                          app.onActivity(v->{try{
+                              String id="sample"+n;
+                              JSONObject row=new JSONObject().put("id",id).put("name","Fixture").put("group","Test").put("kind",n==3?"live":"series").put("meta",new JSONObject());
+                              v.items.put(row);v.byId.put(id,row);
+                              v.streams.put(id,"http://127.0.0.1:8080/"+(n==3?"rolling.m3u8":"sync.mp4"));
+                              v.play(id,0,false,new JSONObject());
+                          }catch(Exception e){throw new AssertionError(e);}});
+                          waitFor(()->a.player!=null&&a.player.isPlaying());
+                          if(n==3)break;
+                          Thread.sleep(1500);
+                          app.onActivity(v->v.player.pause());
+                          Thread.sleep(1200);
+                          app.onActivity(v->v.player.play());
+                          for(int j=0;j<90&&a.player!=null;j++)Thread.sleep(1000);
+                          waitFor(()->a.player==null);
+                      }
+                      ExoPlayer original=a.player;
+                      int[] count={0,0};
+                      long[] last={0};
+                      for(int j=0;j<1805;j++){
+                          Thread.sleep(1000);
+                          app.onActivity(v->{
+                              assertSame(original,v.player);
+                              long p=original.getCurrentPosition();
+                              long frames=original.getVideoDecoderCounters().renderedOutputBufferCount;
+                              if(frames>last[0])count[0]++;
+                              if(original.isPlaying())count[1]++;
+                              last[0]=frames;
+                          });
+                      }
+                      assertTrue(java.util.Arrays.toString(count),count[0]>1790&&count[1]>1790);
+                      app.onActivity(v->v.stopVideo(false));
+                  }
+              }
+          }
+          END
+          sudo chmod 666 /dev/kvm
+          gradle -p android assembleDebug assembleDebugAndroidTest
+          gradle -p android --stop
+          sed '/^timeout/,$d' Scripts/android-playback-test.sh > /tmp/verify.sh
+          cat >> /tmp/verify.sh <<'END'
+          adb install -r $(find android/build/outputs/apk/debug -name '*.apk'|head -1)
+          adb install -r $(find android/build/outputs/apk/androidTest/debug -name '*.apk'|head -1)
+          adb shell wm size 720x1480
+          adb shell wm density 300
+          timeout 2300 adb shell am instrument -w -e class com.mancstream.iptv.Auto243Test com.mancstream.iptv.test/androidx.test.runner.AndroidJUnitRunner |tee /tmp/tests239
+          grep -F 'OK (1 test)' /tmp/tests239
+          END
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -Vulkan
+          ram-size: 2304M
+          disk-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 300
+          script: bash /tmp/verify.sh
+      - if: failure()
+        run: cat android/build/outputs/androidTest-results/connected/debug/*/TEST-*.xml | head -70
