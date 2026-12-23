@@ -1,0 +1,135 @@
+name: Live HLS 243
+on:
+  push:
+    branches: [delivery/guide243]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  device:
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [640x360]
+        revision: [base, corrected]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+          run-id: 51451156341
+          github-token: ${{ github.token }}
+      - run: cp ${{ matrix.size }}/rolling.* Tests/Media/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Enable emulator with the release network policy
+        run: |
+          cat >android/src/androidTest/java/com/mancstream/iptv/Auto243Test.java <<'END'
+          package com.mancstream.iptv;
+
+          import androidx.test.core.app.ActivityScenario;
+          import androidx.media3.common.Player;
+          import androidx.media3.exoplayer.ExoPlayer;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+          import org.json.JSONObject;
+          import org.junit.Test;
+          import static org.junit.Assert.*;
+
+          public class Auto243Test {
+              private static void waitFor(java.util.function.BooleanSupplier check) throws Exception {
+                  android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                  java.util.concurrent.atomic.AtomicBoolean ok=new java.util.concurrent.atomic.AtomicBoolean();
+                  for(int i=0;i<450;i++){
+                      inst.runOnMainSync(()->ok.set(check.getAsBoolean()));
+                      if(ok.get())return;
+                      Thread.sleep(100);
+                  }
+                  fail("Video state did not settle");
+              }
+              @Test public void automaticPipAndWake() throws Exception {
+                  try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+                      android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                      MainActivity[] ref=new MainActivity[1];
+                      app.onActivity(a->ref[0]=a);
+                      MainActivity a=ref[0];
+                      Thread.sleep(5000);
+                      app.onActivity(v->{try{v.selected="local";v.sources.put("local",new JSONObject().put("name","Fixture").put("kind","provider").put("allowHTTP",true));}catch(Exception e){throw new AssertionError(e);}});
+                      app.onActivity(v->{try{
+                          for(int i=0;i<32;i++){
+                              String id="live"+i;
+                              JSONObject row=new JSONObject().put("id",id).put("name","Fixture "+i).put("group","Test").put("kind","live").put("meta",new JSONObject());
+                              v.items.put(row);v.byId.put(id,row);
+                              v.streams.put(id,"http://127.0.0.1:8080/rolling.m3u8");
+                              long now=System.currentTimeMillis();
+                              v.guideResult("local:"+id,new org.json.JSONArray().put(new JSONObject().put("title","Current").put("start",now-10000).put("end",now+70000)));
+                          }
+                          v.play("live0",0,false,new JSONObject());
+                      }catch(Exception e){throw new AssertionError(e);}});
+                      waitFor(()->a.player!=null&&a.player.isPlaying());
+                      Thread.sleep(2500);
+                      app.onActivity(v->{assertTrue(v.stationPanel.isShown());v.binds243=0;});
+                      ExoPlayer original=a.player;
+                      int[] count={0,0};
+                      long[] last={0};
+                      for(int j=0;j<48;j++){
+                          Thread.sleep(1000);
+                          app.onActivity(v->{
+                              assertSame(original,v.player);
+                              long p=original.getCurrentPosition();
+                              long frames=original.getVideoDecoderCounters().renderedOutputBufferCount;
+                              if(frames>last[0])count[0]++;
+                              if(original.isPlaying())count[1]++;
+                              last[0]=frames;
+                          });
+                      }
+                      assertTrue(java.util.Arrays.toString(count),count[0]>42&&count[1]>42);
+                      app.onActivity(v->{
+                          android.util.Log.i("Check243","METRIC binds="+v.binds243+" playing="+count[1]+" rendering="+count[0]);
+                          v.stopVideo(false);
+                      });
+                  }
+              }
+          }
+          END
+          file=android/src/main/java/com/mancstream/iptv/MainActivity.java
+          if [ "${{ matrix.revision }}" = base ]; then git show aee7770:$file > /tmp/Base.java; cp /tmp/Base.java $file; fi
+          sed -i 's/private ListView stationPanel;/ListView stationPanel; int binds243;/;s/private void guideResult/void guideResult/; /public View getView(int i,View recycled,ViewGroup parent){/a\                binds243++;' "$file"
+          sudo chmod 666 /dev/kvm
+          gradle -p android assembleDebug assembleDebugAndroidTest
+          gradle -p android --stop
+          sed '/^timeout/,$d' Scripts/android-playback-test.sh > /tmp/verify.sh
+          cat >> /tmp/verify.sh <<'END'
+          adb install -r $(find android/build/outputs/apk/debug -name '*.apk'|head -1)
+          adb install -r $(find android/build/outputs/apk/androidTest/debug -name '*.apk'|head -1)
+          adb shell wm size 720x1480
+          adb shell wm density 300
+          sleep 5
+          curl -fsSI http://127.0.0.1:8080/rolling.mp4
+          curl -fsSI http://127.0.0.1:8080/rolling.m3u8
+          timeout 2300 adb shell am instrument -w -e class com.mancstream.iptv.Auto243Test com.mancstream.iptv.test/androidx.test.runner.AndroidJUnitRunner |tee /tmp/tests239
+          adb logcat -d -s Check243:I AndroidRuntime:E ExoPlayerImplInternal:E |tail -40
+          grep -F 'OK (1 test)' /tmp/tests239
+          END
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -Vulkan
+          ram-size: 2304M
+          disk-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 300
+          script: bash /tmp/verify.sh
+      - if: failure()
+        run: cat android/build/outputs/androidTest-results/connected/debug/*/TEST-*.xml | head -70
