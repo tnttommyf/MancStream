@@ -429,7 +429,14 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             case "audioLibrary": startActivity(new Intent(this,AudioLibraryActivity.class).setData(android.net.Uri.parse(value)));break;
             case "mediaLink":if(value.startsWith("https://"))startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(value)));break;
             case "content240":contentUpdates.request(this,value,o.getInt("ticket"));break;
+            case "watchSave":
+                if(value.length()<8192)getSharedPreferences("watchTogether",0).edit().putString("invite",value).apply();
+                break;
+            case "watchRestore":
+                js("window.restoreWatch("+JSONObject.quote(getSharedPreferences("watchTogether",0).getString("invite",""))+")");
+                break;
             case "ready":
+                try(InputStream watch=getAssets().open("WatchTogether.js")){js(new String(limited(watch),"UTF-8"));}
                 try(InputStream input=getAssets().open("android-library.js")){js(new String(limited(input),"UTF-8"));}
                 js("window.boot("+JSONObject.quote(prefs.getString("state","{}"))+")");
                 setClock(prefs.getLong("sleepUntil",0));open(prefs.getString("selected",""));break;

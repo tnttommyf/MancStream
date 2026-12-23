@@ -7,10 +7,10 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
         applicationId 'com.mancstream.iptv'
-        versionCode = (project.findProperty('mancReleaseCode') ?: '27').toString().toInteger()
-        versionName '2.4.1'
+        versionCode = (project.findProperty('mancReleaseCode') ?: '28').toString().toInteger()
+        versionName '2.4.2'
     }
-    sourceSets.main.assets.srcDirs = ['src/main/assets']
+    sourceSets.main.assets.srcDirs = ['src/main/assets','../iOSWatch']
 }
 dependencies {
     androidTestImplementation 'androidx.test:runner:1.6.2'

@@ -368,7 +368,7 @@ function together(){
     '<select id="watchTitle"><option value="">'+t('Choose title','Titel auswählen')+'</option>'+watchOptions()+'</select>'+
     (parent?.meta.seriesID?'<select id="watchEpisode">'+episodes(parent,items).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('')+'</select>':'')+
     button(t('Start','Starten'),hostWatch,'wide metal')+
-    '<h2>'+t('Invitation','Einladung')+'</h2><input id="code" inputmode="numeric" maxlength="6" placeholder="000000">'+
+    '<h2>'+t('Invitation','Einladung')+'</h2><input id="code" inputmode="numeric" placeholder="000000">'+
     button(t('Join','Beitreten'),()=>connectWatch(value('code')),'wide')
 }
 async function copyInvite(){
@@ -430,14 +430,20 @@ function disconnect(note=''){
   if(inWatch())draw()
 }
 function connectWatch(code,x){
+  code=String(code).normalize('NFKC').replace(/\s/g,'')
   if(!/^[0-9]{6}$/.test(code))return disconnect(t('Enter six digits','Sechs Ziffern eingeben'))
   if(socket)return
   const ws=socket=new WebSocket('wss://mancstream.tnttommy-f.workers.dev/watch/'+code)
-  const failed=()=>disconnect(t('Room unavailable or invitation expired','Raum nicht erreichbar oder Einladung abgelaufen'))
+  const failed=()=>{if(socket===ws)disconnect(t('Room unavailable or invitation expired','Raum nicht erreichbar oder Einladung abgelaufen'))}
   connection='…';draw()
   watchTimeout=setTimeout(failed,45000)
-  ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify(x?{op:'host',media:watchMedia(x)}:{op:'join'}))}
-  ws.onclose=()=>{if(socket===ws)failed()}
+  ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify(x?{op:'host',media:watchMedia(x)}:{op:'join',protocol:window.restoreWatch?2:1}))}
+  ws.onclose=e=>{
+    if(socket!==ws)return
+    if(e.code===1000)return disconnect()
+    if(e.code===4010)return disconnect(t('Both devices need Watch Together 2.4.2','Beide Geräte benötigen Watch Together 2.4.2'))
+    failed()
+  }
   ws.onmessage=e=>{
     if(socket!==ws)return
     const msg=JSON.parse(e.data)
