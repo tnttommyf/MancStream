@@ -1,0 +1,89 @@
+name: Android 242 package
+on:
+  push:
+    branches: [delivery/android242]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    permissions:
+      contents: write
+    concurrency: mancstream-android-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Test native Xtream import and build
+        run: |
+          python3 Tests/xtream_server.py &
+          trap 'kill $!' EXIT
+          code=$(Scripts/android-next-code.sh)
+          gradle -p android -PmancReleaseCode="$code" testDebugUnitTest assembleRelease
+      - run: python3 Tests/package.py android/build/outputs/apk/release/*.apk
+      - name: Check launcher identity
+        run: |
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          "$AAPT" dump resources android/build/outputs/apk/release/*.apk > /tmp/packaged-resources.txt
+          grep -F "mipmap/ic_launcher" /tmp/packaged-resources.txt
+          grep -F "mipmap/ic_foreground" /tmp/packaged-resources.txt
+          "$AAPT" dump badging android/build/outputs/apk/release/*.apk > /tmp/badging.txt
+          grep -F "package: name='com.mancstream.iptv'" /tmp/badging.txt
+          grep -F "application-label:'MancStream'" /tmp/badging.txt
+          grep -F "application-icon-" /tmp/badging.txt
+      - name: Transfer to signing workspace
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          grep -F "package: name='com.mancstream.iptv' versionCode='28' versionName='2.4.2'" /tmp/badging.txt
+          DRAFT=repos/tnttommyf/MancStream/releases/495004464
+          test "$(gh api "$DRAFT" --jq .draft)" = true
+          FILE=$(find android/build/outputs/apk/release/ -name '*.apk' -print -quit)
+          sha256sum "$FILE"
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary @"$FILE" "https://uploads.github.com/$DRAFT/assets?name=staging28.bin" -o /tmp/upload.json
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Enable emulator with the release network policy
+        run: |
+          sudo chmod 666 /dev/kvm
+          gradle -p android assembleDebug assembleDebugAndroidTest
+          gradle -p android --stop
+          sed '/^timeout/,$d' Scripts/android-playback-test.sh > /tmp/verify.sh
+          cat >> /tmp/verify.sh <<'END'
+          adb install -r $(find android/build/outputs/apk/debug -name '*.apk'|head -1)
+          adb install -r $(find android/build/outputs/apk/androidTest/debug -name '*.apk'|head -1)
+          adb shell wm size 720x1480
+          adb shell wm density 300
+          timeout 400 adb shell am instrument -w com.mancstream.iptv.test/androidx.test.runner.AndroidJUnitRunner |tee /tmp/tests239
+          grep -F 'OK (3 tests)' /tmp/tests239
+          END
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -Vulkan
+          ram-size: 2304M
+          disk-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 300
+          script: bash /tmp/verify.sh
+      - if: failure()
+        run: cat android/build/outputs/androidTest-results/connected/debug/*/TEST-*.xml | head -70
