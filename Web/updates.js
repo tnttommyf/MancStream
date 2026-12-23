@@ -3,8 +3,7 @@ const updates240=(()=>{
  const originals=fullCovers.slice(0,16)
  const local=new Map(bundled240.map(x=>[x.image,'full-'+x.slot+'.jpg']))
  const callbacks=new Map()
- let seq=0,active={items:bundled240,books:[]},assets=new Map(local),checking=false,started=false
- let pending,device='',phase='checking',progress=0,changes=[],last=0
+ let seq=0,active={items:bundled240},assets=new Map(local),started=false
  function install(c,files){
   active=c;assets=files
   fullCovers.length=0;fullCovers.push(...originals)
@@ -38,57 +37,19 @@ const updates240=(()=>{
   for(const row of bundled240)if(!c.items.some(x=>x.id===row.id&&x.slot===row.slot&&x.kind==='design'))throw Error()
   return c
  }
- function refresh(){if(page==='content240')draw()}
- function diff(c){
-  const before=new Map(active.items.map(x=>[x.id,x.version]))
-  const old=new Set(active.books.map(b=>b.id))
-  const fresh=c.items.filter(x=>x.version!==before.get(x.id))
-  return ['design','banner','books','audio'].map(k=>fresh.filter(x=>x.kind===k).length+c.books.filter(x=>x.kind===k&&!old.has(x.id)).length)
- }
- async function collect(c,notify){
+ async function collect(c){
   const files=new Map(local),keys=[...new Set(c.items.flatMap(x=>[x.preview,x.image]))].filter(k=>!local.has(k))
-  let i=0
   for(const k of keys){
    const keep=c.items.some(x=>x.preview===k||x.image===k&&(x.slot===state.fullCover||x.id===state.extraBanner))
-   if(!notify&&!keep)continue
+   if(!keep)continue
    const data=await read(k)
    if(!/^[a-zA-Z0-9+/]+=*$/.test(data))throw Error()
    const src='data:image/jpeg;base64,'+data
    const img=new Image();img.src=src;await img.decode()
    if(img.naturalWidth*img.naturalHeight>12000000)throw Error()
    if(keep)files.set(k,src)
-   if(notify){progress=++i/keys.length;refresh()}
   }
   return files
- }
- async function sync(){
-  phase='loading';progress=0;refresh()
-  const c=pending,files=await collect(c,true)
-  if(await read('commit')!=='OK')throw Error()
-  install(c,files);pending=null;phase='done'
-  if(page==='settings'&&param===1)draw()
-  else if(document.body.dataset.full)applyTheme()
- }
- async function check(auto){
-  if(checking)return
-  checking=true;phase='checking';last=Date.now();refresh()
-  try{
-   if(!device)device=await read('id')
-   const c=validate(JSON.parse(await read('catalog')))
-   pending=c;changes=diff(c)
-   if(changes.some(Boolean)){
-    if(auto&&page!=='content240')await sync()
-    else phase='available'
-   }else if(c.revision!==active.revision||c.items.length!==active.items.length||c.books.length!==active.books.length){
-    await sync();phase='current'
-   }else phase='current'
-  }catch(e){phase=e.message==='DENIED'?'denied':'error'}
-  finally{checking=false;refresh()}
- }
- async function download(){
-  if(checking)return
-  checking=true
-  try{await sync()}catch{phase='error'}finally{checking=false;refresh()}
  }
  function start(){
   if(started||location.protocol!=='file:')return
@@ -96,35 +57,10 @@ const updates240=(()=>{
   setTimeout(async()=>{
    try{
     const c=validate(JSON.parse(await read('local')))
-    const files=await collect(c,false)
-    if(!pending&&active.revision==null){install(c,files);applyTheme();if(page==='settings'&&param===1||page==='Home'&&state.extraBanner)draw()}
+    const files=await collect(c)
+    if(active.revision==null){install(c,files);applyTheme();if(page==='settings'&&param===1||page==='Home'&&state.extraBanner)draw()}
    }catch{}
-   if(!last)check(true)
   },1200)
-  const due=()=>{if(!document.hidden&&Date.now()-last>=1800000&&page!=='content240')check(true)}
-  setInterval(due,300000);document.addEventListener('visibilitychange',due)
- }
- function view(){
-  let body='<h1>Update</h1><p>MancStream 2.4.1</p>'
-  if(device)body+='<p>'+t('Device','Gerät')+' · '+esc(device)+'</p>'
-  const messages={
-   denied:t('Waiting for owner approval in Blitz.','Warte auf Gerätefreigabe durch die Inhaberin bei Blitz.'),
-   checking:t('Checking for updates…','Suche nach Updates …'),
-   error:t('Update unavailable. Saved content is still available.','Update nicht erreichbar oder unvollständig. Gespeicherte Inhalte bleiben verfügbar.'),
-   current:t('MancStream is up to date.','MancStream ist auf dem neuesten Stand.'),
-   done:t('Content synchronized.','Inhalte erfolgreich synchronisiert.'),
-   loading:t('Downloading…','Lade herunter …')
-  }
-  if(phase==='available'){
-   const names=['Designs','Banner','E-Books',t('Audiobooks','Hörbücher')]
-   body+='<h2>'+t('New content','Neue Inhalte')+'</h2>'+changes.map((n,i)=>n?'<p>'+names[i]+' · '+n+'</p>':'').join('')
-   body+=button(t('Download update','Update herunterladen'),download,'wide')
-  }else{
-   body+='<p>'+messages[phase]+'</p>'
-   if(phase==='loading')body+='<progress max="1" value="'+progress+'"></progress> '+Math.round(progress*100)+' %'
-   if(!checking)body+=button(t('Check again','Erneut prüfen'),()=>check(false),'wide')
-  }
-  return body
  }
  let loading=''
  function theme(b,slot){
@@ -158,5 +94,5 @@ const updates240=(()=>{
   const row=active.items.find(x=>x.kind==='banner'&&x.id===state.extraBanner)
   return row?'<img class="banner featured" src="'+(assets.get(row.image)||assets.get(row.preview))+'">':''
  }
- return {start,check,view,theme,preview,banners,banner}
+ return {start,theme,preview,banners,banner}
 })()

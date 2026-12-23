@@ -286,8 +286,7 @@ function content(){
     case 'Home':return home()
     case 'preset':return presetEditor(param)
     case 'settings':return '<h1>'+settings()[param]+'</h1>'+settingsPanel()
-    case 'content240':return updates240.view()
-    case 'menu':return '<h1>'+tabs()[3]+'</h1>'+settings().map((s,i)=>button(s+' ›',()=>go('settings',i),'wide')).join('')+button(t('Library access','Bibliothekszugang')+' ›',()=>go('shelf','access'),'wide')+button('Update',()=>{go('content240');updates240.check(false)},'wide')
+    case 'menu':return '<h1>'+tabs()[3]+'</h1>'+settings().map((s,i)=>button(s+' ›',()=>go('settings',i),'wide')).join('')+button(t('Library access','Bibliothekszugang')+' ›',()=>go('shelf','access'),'wide')
     case 'kind':return catalogue()
     case 'search':return search(items)
     case 'list':{
