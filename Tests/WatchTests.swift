@@ -43,7 +43,7 @@ final class WatchTests: XCTestCase {
         window.restoreWatch('')
         go('settings',1)
         const buttons=document.querySelectorAll('.fullOptions button')
-        if(buttons.length!==16)return ['Bad count',String(buttons.length)]
+        if(buttons.length!==27)return ['Bad count',String(buttons.length)]
         for(let i=11;i<16;i++){
           const choice=document.querySelectorAll('.fullOptions button')[i]
           choice.scrollIntoView();choice.querySelector('img').loading='eager'

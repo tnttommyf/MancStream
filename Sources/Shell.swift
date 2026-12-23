@@ -237,6 +237,7 @@ struct Browser: UIViewRepresentable {
     }
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let parent: Browser
+        let contentUpdates=ContentUpdates()
         var token: AnyCancellable?
         init(_ parent:Browser) { self.parent = parent }
         func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
@@ -244,6 +245,13 @@ struct Browser: UIViewRepresentable {
         }
         func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let cmd = message.body as? [String:Any] else { return }
+            if cmd["op"] as? String == "content240",let key=cmd["value"] as? String,let n=cmd["ticket"] as? Int {
+                Task {
+                    let result=(try? await contentUpdates.read(key)) ?? ""
+                    parent.web.callAsyncJavaScript("window.contentReply(n,result)",arguments:["n":n,"result":result],in:nil,in:.page,completionHandler:nil)
+                }
+                return
+            }
             if cmd["op"] as? String == "watchRestore" {
                 let invite = UserDefaults.standard.string(forKey:"watch.host.v1") ?? ""
                 parent.web.callAsyncJavaScript("window.restoreWatch(invite)",arguments:["invite":invite],in:nil,in:.page,completionHandler:nil)

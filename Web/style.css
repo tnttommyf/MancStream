@@ -221,3 +221,29 @@ body[data-full="6"] :is(nav,.mediaMenu button:nth-child(even),#playlist){--glass
 
 body[data-full="9"]{--rim:#dce6fa;--shine:#fafaff;--glass:#492571;--glassTop:#784ca7;--glow:#78edba;--flare:radial-gradient(ellipse at 82% 0%,#8dffce78,transparent 30%);--tint:#78edba20}
 body[data-full="10"]{--rim:#ffda86;--shine:#fff4cd;--glass:#024431;--glassTop:#147651;--glow:#d2463a;--flare:radial-gradient(ellipse at 75% 0%,#ffb85780,transparent 32%);--tint:#d2463a26}
+
+/* The two edges of the original photo share a single cached image. */
+body[data-art240="design"][data-full] {
+ --rim:var(--rim240);--glass:var(--glass240);--shine:var(--rim240);
+ --glassTop:color-mix(in srgb,var(--glow240),var(--glass240) 52%);
+ --tint:color-mix(in srgb,var(--glow240) 24%,transparent);
+ --sky:clamp(74px,18svh,185px);
+ --inset240:env(safe-area-inset-top,0px);
+ --height240:calc((var(--sky) - var(--inset240))*100/var(--top240));
+ background:radial-gradient(ellipse at 70% 30%,var(--glass240),var(--base240) 70%) fixed;
+}
+body[data-full][data-art240="design"]::before,body[data-full][data-art240="design"]::after {
+ content:"";position:fixed;inset:auto 0 0;z-index:-1;pointer-events:none;
+ background:var(--image240) left bottom / auto min(158vw,85svh) no-repeat;
+ width:min(88vw,47svh);height:min(37svh,65vw);bottom:calc(52px + env(safe-area-inset-bottom));
+ -webkit-mask-image:linear-gradient(transparent,black 32%),linear-gradient(to left,transparent,black 32%);
+ -webkit-mask-composite:source-in;mask-composite:intersect;
+}
+body[data-full][data-art240="design"]::before {
+ top:var(--inset240);bottom:auto;height:calc(var(--sky) - var(--inset240) + 22px);width:min(100%,calc(var(--height240)*0.561));left:auto;
+ background-position:right top;background-size:auto var(--height240);
+ -webkit-mask-image:linear-gradient(black 80%,transparent),linear-gradient(to right,transparent,black 15%);
+}
+body[data-art240] progress{accent-color:var(--rim240)}
+body[data-art240] progress::-webkit-progress-value{background:var(--rim240)}
+body[data-art240] .fullOptions img{aspect-ratio:9/16;object-fit:contain}

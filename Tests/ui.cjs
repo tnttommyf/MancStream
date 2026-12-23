@@ -116,9 +116,7 @@ const assert=require('node:assert/strict')
  })
  await p.locator('.channels .live').click()
  await p.locator('.line .link').first().click()
- await click('× 4')
- assert.equal(await p.evaluate(()=>calls.at(-1).ids.length),4)
- assert.equal(await p.getByText('Guide title').count(),4)
+ assert.deepEqual(await p.evaluate(()=>{const c=calls.filter(x=>x.op==='play').at(-1);return [c.value,c.programme,page]}),['0','Guide title','kind'])
  await p.evaluate(()=>{
    go('Home',null,true)
    window.fixture={sources:[{id:'xc',name:'Fixture',kind:'provider'}],selected:'xc'}

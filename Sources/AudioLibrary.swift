@@ -103,9 +103,10 @@ struct AudioPortal: UIViewRepresentable {
         // The translucent embedded shelves already have the main artwork behind them.
         if AudioLibrary.allowed(url),
            let value = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="cover"})?.value,
-           let cover = Int(value), (11...15).contains(cover),
+           let cover = Int(value), (11...9999).contains(cover),
            let web = Bundle.main.resourceURL?.appendingPathComponent("Web"),
            var css = try? String(contentsOf:web.appendingPathComponent("metallic.css"),encoding:.utf8) {
+            if cover>=16 {css+="body[data-full]{--rim:var(--accent);--glass:var(--base);--shine:var(--accent);--glassTop:var(--glow)}"}
             if url.path == "/youtube", let data = try? Data(contentsOf:web.appendingPathComponent("full-\(cover).jpg")) {
                 css += "body[data-full]{--artwork:url(data:image/jpeg;base64,\(data.base64EncodedString()))}"
             }

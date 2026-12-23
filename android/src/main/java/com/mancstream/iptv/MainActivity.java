@@ -420,6 +420,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         lp.topMargin=(int)Math.round(top*height);
         inlineLibrary.browser.setLayoutParams(lp);
     }
+    private final ContentUpdates contentUpdates=new ContentUpdates();
     void command(JSONObject o)throws Exception{
         String value=o.optString("value");
         switch(o.getString("op")){
@@ -427,6 +428,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             case "inlineLibrary": libraryFrame(value,o.optDouble("top"),o.optDouble("bottom"));break;
             case "audioLibrary": startActivity(new Intent(this,AudioLibraryActivity.class).setData(android.net.Uri.parse(value)));break;
             case "mediaLink":if(value.startsWith("https://"))startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(value)));break;
+            case "content240":contentUpdates.request(this,value,o.getInt("ticket"));break;
             case "ready":
                 try(InputStream input=getAssets().open("android-library.js")){js(new String(limited(input),"UTF-8"));}
                 js("window.boot("+JSONObject.quote(prefs.getString("state","{}"))+")");
@@ -1655,5 +1657,5 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(!automaticPip && !isInPictureInPictureMode() && running() && pipAllowed())pip();
     }
     @Override public void onBackPressed(){if(player!=null&&full){full=false;layoutPlayer();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
-    @Override protected void onDestroy(){destroyed=true;handler.removeCallbacksAndMessages(null);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;guideWorker.shutdownNow();io.shutdownNow();batches.shutdownNow();artwork.shutdownNow();transport.dispatcher().cancelAll();transport.connectionPool().evictAll();if(web.getParent()!=null){root.removeView(web);web.destroy();}super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;handler.removeCallbacksAndMessages(null);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;contentUpdates.close();guideWorker.shutdownNow();io.shutdownNow();batches.shutdownNow();artwork.shutdownNow();transport.dispatcher().cancelAll();transport.connectionPool().evictAll();if(web.getParent()!=null){root.removeView(web);web.destroy();}super.onDestroy();}
 }

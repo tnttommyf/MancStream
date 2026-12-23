@@ -52,13 +52,14 @@ final class LibraryPane {
         browser.setWebViewClient(new WebViewClient(){
             @Override public void onPageFinished(WebView page,String address){
                 String cover=url.getQueryParameter("cover");
-                if(cover==null||!cover.matches("1[1-5]")||closed)return;
+                if(cover==null||!cover.matches("1[1-9]|[2-9][0-9]|[1-9][0-9]{2,3}")||closed)return;
                 try(java.io.InputStream in=host.getAssets().open("metallic.css")){
                     java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
                     byte[] buf=new byte[4096];int n;
                     while((n=in.read(buf))!=-1)data.write(buf,0,n);
                     String css=data.toString("UTF-8");
-                    if(youtube)try(java.io.InputStream art=host.getAssets().open("full-"+cover+".jpg")){
+                    if(Integer.parseInt(cover)>=16)css+="body[data-full]{--rim:var(--accent);--glass:var(--base);--shine:var(--accent);--glassTop:var(--glow)}";
+                    if(youtube&&Integer.parseInt(cover)<=26)try(java.io.InputStream art=host.getAssets().open("full-"+cover+".jpg")){
                         data.reset();
                         while((n=art.read(buf))!=-1)data.write(buf,0,n);
                         css+="body[data-full]{--artwork:url(data:image/jpeg;base64,"+

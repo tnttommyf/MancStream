@@ -65,6 +65,7 @@ function icon(key){
   return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+iconPaths[key]+'"/></svg>'
 }
 function bannerImage(i,cls=''){
+  if(cls==='featured'&&updates240.banner())return updates240.banner()
   const file=pendingSlots.has(i+1)?banners[0]:banners[i]||banners[0]
   const path='Banners/'+encodeURIComponent(file)
   const pad=/^(0[1-5]|0[7-9]|1[0-2]) |^0[34]_/.test(file)
@@ -109,7 +110,7 @@ function currentCover(){
 }
 function fullPanel(){
  return '<h2>Full Cover Designs</h2><div class="fullOptions">'+fullCovers.map(([name],i)=>
-  button('<img loading="lazy" decoding="async" alt="" src="full-'+i+'.jpg"><span>'+name+(i?'':' · Standard')+'</span>',()=>set('fullCover',i),currentCover()===i?'on':'')
+  button('<img loading="lazy" decoding="async" alt="" src="'+updates240.preview(i)+'"><span>'+esc(name)+(i?'':' · Standard')+'</span>',()=>{delete state.extraBanner;set('fullCover',i)},currentCover()===i?'on':'')
  ).join('')+'</div><h2>'+t('Previous designs','Bisherige Designs')+'</h2>'
 }
 let sentAccent
@@ -124,7 +125,7 @@ function applyTheme(){
   const nativeAccent=accent, cover=currentCover()
   const b=document.body
   if(cover>=0){
-    ;[,base,accent,glow]=fullCovers[cover]
+    if(cover<16||state.match!==false)[,base,accent,glow]=fullCovers[cover]
     b.dataset.full=cover
     b.style.setProperty('--artwork','url(full-'+cover+'.jpg)')
   }else delete b.dataset.full
@@ -132,9 +133,10 @@ function applyTheme(){
   b.classList.toggle('listing',!!state.listing)
   b.classList.toggle('square',!!state.square)
   for(const [key,value] of Object.entries({base,accent,glow,poster:['86px','112px','146px'][state.size??1]}))b.style.setProperty('--'+key,value)
+  updates240.theme(b,cover)
   if(sentAccent!==nativeAccent){sentAccent=nativeAccent;send('accent',nativeAccent.slice(1))}
 }
-function manual(values){delete state.fullCover;Object.assign(state,values,{match:false});save();draw()}
+function manual(values){delete state.extraBanner;delete state.fullCover;Object.assign(state,values,{match:false});save();draw()}
 function appearance(){
   return '<h2>'+t('Accent','Akzent')+'</h2><div class="choices">'+Object.entries(accents).map(([name,c])=>button('<i style="background:'+c+'"></i>'+(name==='Original Turquoise'?t(name,'Original Türkis'):name),()=>manual({custom:c}),state.custom===c?'on':'')).join('')+'</div>'+
     '<label>'+t('Custom colour','Eigene Farbe')+'<input id="custom" type="color" value="'+document.body.style.getPropertyValue('--accent')+'"></label>'+
@@ -142,7 +144,7 @@ function appearance(){
     '<h2>Cover</h2>'+[t('Small','Klein'),t('Medium','Mittel'),t('Large','Groß')].map((s,i)=>button(s,()=>set('size',i),(state.size??1)===i?'on':'')).join('')+
     button(state.listing?t('List','Liste'):t('Tiles','Kacheln'),()=>set('listing',!state.listing))+
     button(state.square?t('Square','Eckig'):t('Rounded','Abgerundet'),()=>set('square',!state.square))+
-    button(t('Restore defaults','Standarddesign wiederherstellen'),()=>{for(const k of ['fullCover','match','profile','banner','custom','theme','size','listing','square'])delete state[k];save();draw()},'wide')
+    button(t('Restore defaults','Standarddesign wiederherstellen'),()=>{for(const k of ['extraBanner','fullCover','match','profile','banner','custom','theme','size','listing','square'])delete state[k];save();draw()},'wide')
 }
 document.addEventListener('input',e=>{if(e.target.id==='custom'){delete state.fullCover;state.match=false;state.custom=e.target.value;applyTheme();save()}})
 document.addEventListener('change',e=>{if(e.target.id==='custom')draw()})
@@ -155,16 +157,16 @@ function designPanel(){
     const label=(selected===i?'✓ ':'')+designName(file)
     return button(bannerImage(i)+'<span>'+label+'</span>',()=>{
       if(state.match!==false){state.match=true;state.theme=matches[i]}
-      delete state.fullCover;set('banner',i)
+      delete state.extraBanner;delete state.fullCover;set('banner',i)
     },selected===i?'on':'')
   }
   const slots=banners.map((_,i)=>i)
   const clean=slots.filter(i=>banners[i].slice(3).startsWith('Clean '))
   const regular=slots.filter(i=>i<22&&!retiredSlots.has(i+1)&&!clean.includes(i))
-  return fullPanel()+bannerImage(selected,'featured')+'<h2>'+t('Metallic colours','Metallic-Farben')+'</h2>'+
+  return fullPanel()+updates240.banners()+bannerImage(selected,'featured')+'<h2>'+t('Metallic colours','Metallic-Farben')+'</h2>'+
     '<div class="grid swatches">'+colours.map((c,i)=>button('<span style="--swatch:'+c+'">'+((state.theme||0)===i?'✓':i+1)+'</span>',()=>manual({theme:i,custom:null}),(state.theme||0)===i?'on':'')).join('')+'</div>'+
     button(t('Match colours to design','Farben an Design anpassen')+' · '+(state.match===false?t('Off','Aus'):t('On','An')),()=>{
-      delete state.fullCover;state.match=state.match===false
+      if(currentCover()<16)delete state.fullCover;state.match=state.match===false
       if(state.match)state.theme=matches[selected]
       save();draw()
     },'wide')+appearance()+'<h2>Designs</h2><div class="grid banners"><div class="clean">'+clean.map(card).join('')+'</div>'+
