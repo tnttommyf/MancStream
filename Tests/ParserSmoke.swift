@@ -18,6 +18,11 @@ import Foundation
         let hls = try Playlist.parse("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4,\nsegment.ts",base:URL(string:"https://example.com/live.m3u8")!)
         precondition(hls.count == 1 && hls[0].url.path == "/live.m3u8")
         let now = Date(timeIntervalSince1970:0)
+        for minutes in [30,60,90,120] {
+            let end=now.addingTimeInterval(Double(minutes*60))
+            precondition(SleepCountdown.label(until:end,now:now) == "\(minutes):00")
+            precondition(SleepCountdown.label(until:end,now:now.addingTimeInterval(1)) == "\(minutes-1):59")
+        }
         let deadline = now.addingTimeInterval(90*60)
         precondition(SleepCountdown.label(until:deadline,now:now) == "90:00")
         precondition(SleepCountdown.remaining(until:deadline,now:deadline.addingTimeInterval(1)) == 0)

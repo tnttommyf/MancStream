@@ -42,6 +42,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply([])
         elif action=='get_live_streams':
             self.reply([{'category_id':12,'stream_id':51,'stream_icon':'/logos/news.png','name':'News { " }','epg_channel_id':'news'}])
+        elif action=='get_short_epg' and q.get('stream_id')==['51']:
+            self.reply({'epg_listings':[
+                {'title':'TmV4dA==','start_timestamp':'1900000060','stop_timestamp':1900000120},
+                {'title':'wrong','start_timestamp':1900000060,'stop_timestamp':1900000060},
+                {'title':'Tm93','start_timestamp':1900000000,'stop_timestamp':1900000060}
+            ]})
         elif action=='get_vod_streams':
             self.send_response(200)
             self.send_header('Content-Type','application/json')
