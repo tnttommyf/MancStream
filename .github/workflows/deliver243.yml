@@ -1,0 +1,145 @@
+name: Live HLS 243
+on:
+  push:
+    branches: [delivery/liveproof243]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [1280x720]
+        revision: [corrected]
+    runs-on: macos-15
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 7
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+          run-id: 51451156341
+          github-token: ${{ github.token }}
+      - run: cp ${{ matrix.size }}/rolling.* Tests/Media/
+      - run: |
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o /tmp/xcodegen.zip
+          echo "a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  /tmp/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q /tmp/xcodegen.zip -d /tmp/xgen
+          dirname "$(find /tmp/xgen -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
+      - name: Exercise internal decoder against range server
+        run: |
+          # Match the simulator to the selected SDK. iOS 18.5 simulator lacks the Swift WebKit overlay.
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
+          export SDK=$(xcrun --sdk iphonesimulator --show-sdk-version | tr . -)
+          if [ "${{ matrix.revision }}" = base ]; then
+            git show aee7770:Sources/PlayerScreen.swift > Sources/PlayerScreen.swift
+            git show aee7770:Sources/LiveRows.swift > Sources/LiveRows.swift
+            duration=100
+          else
+            duration=1805
+          fi
+          cat >Tests/DecoderTests.swift <<'END'
+          import SwiftUI
+          import AVFoundation
+          import XCTest
+          @testable import MediaHost
+          final class DecoderTests:XCTestCase {
+              @MainActor func testVisible() async throws {
+                  let url=URL(string:"http://127.0.0.1:8080/rolling.m3u8")!
+                  let now=Int(Date().timeIntervalSince1970)
+                  var guide=[LiveProgramme]()
+                  for n in 0..<100 {
+                      let start=now+n*60-25
+                      let row:Xtream.Row=["title":"Live programme","start_timestamp":String(start),"stop_timestamp":String(start+60)]
+                      if let p=LiveProgramme(row){guide.append(p)}
+                  }
+                  var stations=[Channel]()
+                  for n in 0..<5000 {
+                      let target=n==0 ? url:URL(string:"http://127.0.0.1:8080/live-\(n).m3u8")!
+                      stations.append(Channel(name:"Station \(n)",group:"Test",url:target,logo:URL(string:"http://127.0.0.1:8080/poster.png")))
+                  }
+                  let window=try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap{($0 as? UIWindowScene)?.windows.first}.first)
+                  var loads=0
+                  let screen=PlayerScreen(channel:stations[0],stations:stations,guide:{_ in loads+=1;return guide},report:{_,_,_,_ in})
+                  let host=UIHostingController(rootView:screen)
+                  window.rootViewController=host
+                  window.makeKeyAndVisible()
+                  for step in 0..<900 {
+                      if let session=SleepClock.shared.active,let current=session.player.currentItem {
+                          let ms=ProcessInfo.processInfo.systemUptime
+                          if session.running {print("LIVE_READY",ms,session.position);break}
+                          if step%10==0 {
+                              print("LIVE_WAIT",step,ms,current.status.rawValue,session.position,session.player.reasonForWaitingToPlay?.rawValue ?? "none","empty",current.isPlaybackBufferEmpty,"likely",current.isPlaybackLikelyToKeepUp,"loaded",current.loadedTimeRanges.map{$0.timeRangeValue.duration.seconds},current.error as Any)
+                          }
+                      }
+                      try await Task.sleep(nanoseconds:100_000_000)
+                  }
+                  let session=try XCTUnwrap(SleepClock.shared.active)
+                  defer {session.close()}
+                  let item=try XCTUnwrap(session.player.currentItem)
+          print("SYNC_METRIC start",session.running,item.error as Any,item.errorLog()?.events.last?.errorComment as Any)
+          try XCTUnwrap(session.running ? true:nil,"No initial live playback")
+                  let output=AVPlayerItemVideoOutput(pixelBufferAttributes:nil)
+                  item.add(output)
+                  var maxGap=0.0, waiting=0, missing=0, changes=0, frames=0
+                  let began=ProcessInfo.processInfo.systemUptime
+                  var prev=began,last=began,lastFrame=began,frameGap=0.0,mediaGap=0.0
+                  var pos=session.position
+                  while ProcessInfo.processInfo.systemUptime-began<TEST_LENGTH {
+                      try await Task.sleep(nanoseconds:200_000_000)
+                      let stamp=ProcessInfo.processInfo.systemUptime
+                      maxGap=max(maxGap,stamp-prev);prev=stamp
+                      if session.player.currentItem !== item {changes+=1;break}
+                      if session.player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                  waiting+=1
+                  if waiting%5==1 {print("LIVE_STALL",session.position,session.player.reasonForWaitingToPlay?.rawValue ?? "none",item.isPlaybackBufferEmpty,item.isPlaybackLikelyToKeepUp,item.loadedTimeRanges.map{$0.timeRangeValue.duration.seconds})}
+              }
+                      if session.position>pos {mediaGap=max(mediaGap,stamp-last);last=stamp;pos=session.position}
+                      if stamp-last>1.0 {missing+=1}
+                      if output.copyPixelBuffer(forItemTime:session.player.currentTime(),itemTimeForDisplay:nil) != nil {
+                          frames+=1;frameGap=max(frameGap,stamp-lastFrame);lastFrame=stamp
+                      }
+                  }
+                  print("SYNC_METRIC list loads",loads,"seconds",session.position,"mainGap",maxGap,"videoGap",frameGap,"timeGap",mediaGap,"frames",frames,"waiting",waiting,"missed",missing,"replaced",changes,"stalls",item.accessLog()?.events.last?.numberOfStalls as Any)
+                  XCTAssertGreaterThan(loads,0);XCTAssertEqual(changes,0);XCTAssertEqual(missing,0);XCTAssertGreaterThan(frames,100)
+              }
+          }
+          END
+          sed -i '' "s/TEST_LENGTH/$duration/" Tests/DecoderTests.swift
+          sed -i '' 's|      - Tests/Host.swift|      - Tests/Host.swift\
+                - Sources/LiveRows.swift\
+                - Sources/LiveControls.swift\
+                - Sources/TrackPicker.swift\
+                - Sources/PlayerScreen.swift|' Tests/simulator.yml
+          cat Tests/simulator.yml >>project.yml
+          xcodegen generate
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys,os; rows=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(rows,key=lambda k:k.endswith("iOS-"+os.environ["SDK"]),reverse=True) if "iOS-26" in k for d in rows[k] if d["name"].startswith("iPhone")))')
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path("Tests/Media")
+          lines=(p/"rolling.m3u8").read_text().splitlines()
+          with (p/"rolling.ts").open("rb") as f:
+              for i in range(4,len(lines)-2,3):
+                  size,offset=map(int,lines[i+1].split(":")[1].split("@"))
+                  f.seek(offset)
+                  (p/f"s{i}.ts").write_bytes(f.read(size))
+                  lines[i+1]=""
+                  lines[i+2]=f"s{i}.ts"
+          lines[1]="#EXT-X-VERSION:3"
+          (p/"rolling.m3u8").write_text("\n".join(lines)+"\n")
+          m=Path("Tests/samples.py")
+          m.write_text(m.read_text().replace("def log_message(self,*args):pass","def log_message(self,*args):print(self.path,args,flush=True)").replace("/2.002","/2.0"))
+          PYTHON
+          python3 Tests/samples.py >/tmp/requests243 2>&1 &
+          trap 'kill $!;head -18 /tmp/requests243;tail -6 /tmp/requests243' EXIT
+          set -o pipefail
+          xcodebuild -project MancStream.xcodeproj -scheme DecoderCheck -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test | tee /tmp/playback.log
+          grep 'SYNC_METRIC' /tmp/playback.log | while read -r line; do echo "::notice::$line"; done
+
