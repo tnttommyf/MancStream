@@ -1,12 +1,13 @@
 'use strict'
 const updates240=(()=>{
+ const originals=fullCovers.slice(0,16)
  const local=new Map(bundled240.map(x=>[x.image,'full-'+x.slot+'.jpg']))
  const callbacks=new Map()
  let seq=0,active={items:bundled240,books:[]},assets=new Map(local),checking=false,started=false
  let pending,device='',phase='checking',progress=0,changes=[],last=0
  function install(c,files){
   active=c;assets=files
-  fullCovers.length=16
+  fullCovers.length=0;fullCovers.push(...originals)
   for(const x of c.items)if(x.kind==='design')fullCovers[x.slot]=[x.name,...x.palette]
  }
  install(active,assets)
@@ -20,10 +21,14 @@ const updates240=(()=>{
  }
  window.contentReply=(n,data)=>{callbacks.get(n)?.(data);callbacks.delete(n)}
  function validate(c){
-  if(c.schema!==1||!Array.isArray(c.items)||!Array.isArray(c.books)||c.items.length>300)throw Error()
+  if(c.schema!==1||!Array.isArray(c.items)||!Array.isArray(c.books)||c.items.length>300||!Array.isArray(c.classic??[])||(c.classic??[]).length>16)throw Error()
+  if(c.classic?.length){
+   if(c.classic.some(x=>x.kind!=='design'||x.slot>=16)||c.items.some(x=>x.slot<16))throw Error()
+   c={...c,items:c.items.concat(c.classic),classic:[]}
+  }
   const ids=new Set(),slots=new Set()
   for(const x of c.items){
-   if(!['design','banner'].includes(x.kind)||!Number.isInteger(x.slot)||x.slot<16||x.slot>9999||
+   if(!['design','banner'].includes(x.kind)||!Number.isInteger(x.slot)||x.slot<0||x.slot>9999||(x.slot<16&&x.kind!=='design')||
      !Number.isInteger(x.version)||x.version<1||!/^[a-z0-9-]{1,60}$/.test(x.id)||typeof x.name!=='string'||x.name.length>80||
      !Array.isArray(x.palette)||x.palette.length!==4||!x.palette.every(v=>/^#[0-9a-f]{6}$/i.test(v))||
      ![x.image,x.preview].every(v=>/^[a-f0-9]{64}$/.test(v))||!Number.isInteger(x.top)||x.top<20||x.top>50||
@@ -100,7 +105,7 @@ const updates240=(()=>{
   setInterval(due,300000);document.addEventListener('visibilitychange',due)
  }
  function view(){
-  let body='<h1>Update</h1><p>MancStream 2.4.0</p>'
+  let body='<h1>Update</h1><p>MancStream 2.4.1</p>'
   if(device)body+='<p>'+t('Device','Gerät')+' · '+esc(device)+'</p>'
   const messages={
    denied:t('Waiting for owner approval in Blitz.','Warte auf Gerätefreigabe durch die Inhaberin bei Blitz.'),
@@ -123,10 +128,9 @@ const updates240=(()=>{
  }
  let loading=''
  function theme(b,slot){
-  const row=active.items.find(x=>slot>=16?x.slot===slot:slot<0&&x.kind==='banner'&&x.id===state.extraBanner)
+  const row=active.items.find(x=>slot>=0?x.slot===slot:slot<0&&x.kind==='banner'&&x.id===state.extraBanner)
   if(!row){delete b.dataset.art240;return}
   const [base,rim,glow,glass]=row.palette
-  b.style.setProperty('--top240',String(row.top))
   for(const [k,v] of Object.entries({base,rim,glow,glass}))b.style.setProperty('--'+k+'240',v)
   b.dataset.art240=row.kind
   if(row.kind==='banner'&&state.match!==false){
@@ -134,10 +138,11 @@ const updates240=(()=>{
   }
   if(row.kind==='design'&&state.match===false)b.style.setProperty('--rim240',b.style.getPropertyValue('--accent'))
   const path=assets.get(row.image)
-  if(path)b.style.setProperty('--image240','url("'+path+'")')
+  const property=row.kind==='design'?'--artwork':'--image240'
+  if(path)b.style.setProperty(property,'url("'+path+'")')
   else if(loading!==row.image){
    loading=row.image
-   b.style.setProperty('--image240','url("'+assets.get(row.preview)+'")')
+   b.style.setProperty(property,'url("'+assets.get(row.preview)+'")')
    read(row.image).then(data=>{
     assets.set(row.image,'data:image/jpeg;base64,'+data)
     if(currentCover()===slot)applyTheme()
