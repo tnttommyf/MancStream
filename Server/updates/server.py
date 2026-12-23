@@ -72,6 +72,15 @@ def worker(path,body=None,cookie=''):
         return r.getheader('Set-Cookie','').split(';')[0],json.loads(r.read(8388608))
     finally:c.close()
 
+def book_notices(entries):
+    rows={}
+    for b in entries:
+        if b['kind'] not in ('books','audio') or not b.get('shared',True):continue
+        uid=b['id']
+        revision=b.get('revision')
+        rows[uid]={'kind':b['kind'],'id':uid+':'+revision if revision else uid}
+    return list(rows.values())
+
 def books():
     global snapshot
     if not LIBRARY:return []
@@ -80,8 +89,8 @@ def books():
         cookie,_=worker('device',json.dumps({'address':LIBRARY}))
         if not cookie:raise ValueError()
         _,catalog=worker('library',cookie=cookie)
-        rows=[{'kind':b['kind'],'id':b['id']} for b in catalog['books']
-              if b['kind'] in ('books','audio') and b.get('shared',True)]
+        # 2.4.1 compares notification IDs. Keep the actual R2 book ID stable.
+        rows=book_notices(catalog['books'])
         snapshot=(time.monotonic(),rows)
         return rows
 
@@ -160,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             with database() as db:
                 row=json.loads(db.execute("SELECT doc FROM entries WHERE id='mystic-wolves'").fetchone()[0])
                 ready=row['version']>=2 and db.execute('SELECT 1 FROM assets WHERE hash=?',(row['preview'],)).fetchone() is not None
-            return self.reply(200,{'ok':True,'schema':1,'designRevision241':ready})
+            return self.reply(200,{'ok':True,'schema':1,'designRevision241':ready,'libraryReadVerified':snapshot is not None})
         if not post and path in ('/','/admin','/admin.js'):
             js=path.endswith('.js')
             return self.reply(200,(ROOT/('admin.js' if js else 'admin.html')).read_bytes(),'text/javascript' if js else 'text/html; charset=utf-8')
@@ -222,7 +231,13 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:self.reply(400,{'error':'invalid data'})
     do_POST=do_HEAD=do_GET
 
+def warm_library():
+    # One read per deployment. Never return private metadata or log credentials.
+    try:books()
+    except Exception:pass  # A normal device request retries after a cold start.
+
 if __name__=='__main__':
     os.umask(0o077)
     init()
+    if LIBRARY:threading.Thread(target=warm_library,daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8080'))),Handler).serve_forever()

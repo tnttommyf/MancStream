@@ -173,7 +173,7 @@ async function route(req,env){
  if(!post&&op==='library'){
   const progress=await read(bucket,'v1/progress/'+who,{})
   const catalog={owner,guest:!owner,name:owner?'owner':'',users:[],readers:[],address:owner?u.origin+'#'+await sign('library-read-v1'):undefined,
-    books:books.map(b=>({...b,files:b.files.map(({source,etag,...f})=>f),data:{},grants:[],...progress[b.id]}))}
+    books:books.map(b=>({...b,files:b.files.map(({source,etag,blob,...f})=>f),data:{},grants:[],...progress[b.id]}))}
   return role==='paired'&&+until-Date.now()<25920000000?cookie(role,who,34560000,catalog):json(catalog)
  }
  if(!post&&op==='file'){
@@ -199,7 +199,7 @@ async function route(req,env){
   const name='v1/covers/'+bid
   if(!post){
    const obj=await bucket.get(name);check(obj,404)
-   return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata.contentType}})
+   return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata.contentType,'Cache-Control':'private, no-store'}})
   }
   if(fill&&b.details.cover)return json(true)
   const data=lookup?await lookupArtwork(b.details,(await req.json()).isbn):await req.arrayBuffer()
@@ -208,7 +208,7 @@ async function route(req,env){
   const png=a[0]===137&&a[1]===80&&a[2]===78&&a[3]===71
   check(png||(a[0]===255&&a[1]===216&&a[2]===255),415)
   await bucket.put(name,data,{...(fill?{onlyIf:{etagDoesNotMatch:'*'}}:{}),httpMetadata:{contentType:png?'image/png':'image/jpeg'}})
-  await update(bucket,list=>{list.find(x=>x.id===bid).details.cover=true})
+  await update(bucket,list=>{const entry=list.find(x=>x.id===bid);entry.details.cover=true;entry.revision=id()})
   return json(true)
  }
  if(post&&op==='edit'){
@@ -216,9 +216,11 @@ async function route(req,env){
   await update(bucket,list=>{
    const entry=list.find(x=>x.id===bid);check(entry,404)
    if(fill)check(JSON.stringify(d.before)===JSON.stringify([entry.details.title,entry.details.author]),409)
+   const before=JSON.stringify(entry.details)
    if(entry.kind==='audio'&&typeof d.shared==='boolean')entry.shared=d.shared
    for(const k of ['title','author','narrator','description','series','genre','language'])
     if(typeof d[k]==='string')entry.details[k]=d[k].slice(0,8000)
+   if(before!==JSON.stringify(entry.details))entry.revision=id()
   })
   return json(true)
  }
@@ -227,7 +229,7 @@ async function route(req,env){
    const idx=list.findIndex(x=>x.id===bid);check(idx>=0,404)
    return list.splice(idx,1)[0]
   })
-  const keys=['v1/covers/'+bid,...removed.files.filter(f=>!f.source).map(f=>'v1/media/'+f.id)]
+  const keys=['v1/covers/'+bid,...removed.files.filter(f=>f.blob||!f.source).map(f=>'v1/media/'+(f.blob||f.id))]
   while(keys.length)await bucket.delete(keys.splice(0,500))
   return json(true)
  }
@@ -235,18 +237,25 @@ async function route(req,env){
 }
 async function upload(req,bucket,uid,url){
  if(!uid){
-  const {name,size,folder='',book='',modified,seconds=0,metadata}=await req.json()
+  const {name,size,folder='',book='',replace='',modified,seconds=0,metadata}=await req.json()
   check(typeof name==='string'&&name.length<=512&&Object.hasOwn(media,ext(name))&&Number.isSafeInteger(size)&&size>0&&size<=64*1024**3,415)
   check(typeof folder==='string'&&typeof book==='string')
   const kind=media[ext(name)].startsWith('audio/')?'audio':'books'
-  if(book)check(kind==='audio'&&(await read(bucket,'v1/catalog',[])).some(b=>b.id===book&&b.kind===kind))
-  uid=await sha(JSON.stringify([name,size,folder,book,modified]))
+  check(typeof replace==='string')
+  let previous
+  if(replace){
+   const entry=(await read(bucket,'v1/catalog',[])).find(b=>b.id===book&&b.kind===kind)
+   const target=entry?.files.find(f=>f.id===replace)
+   check(target&&ext(target.name)===ext(name),415)
+   previous=target.blob||target.id
+  }else if(book)check(kind==='audio'&&(await read(bucket,'v1/catalog',[])).some(b=>b.id===book&&b.kind===kind))
+  uid=await sha(JSON.stringify([name,size,folder,book,modified,...(replace?[replace,previous]:[])]))
   const key='v1/jobs/'+uid
   const prior=await read(bucket,key)
   if(prior)return json({id:uid,offset:prior.offset,chunk})
   const fid=id(),object='v1/media/'+fid
   const multi=size>chunk?await bucket.createMultipartUpload(object):null
-  const job={metadata,name,size,folder,book,kind,fid,seconds:Number(seconds)||0,uploadId:multi?.uploadId,offset:0,parts:[],hashes:[]}
+  const job={replace,previous,metadata,name,size,folder,book,kind,fid,seconds:Number(seconds)||0,uploadId:multi?.uploadId,offset:0,parts:[],hashes:[]}
   if(!await bucket.put(key,JSON.stringify(job),{onlyIf:{etagDoesNotMatch:'*'}})){
    if(multi)await multi.abort()
    check(false,409)
@@ -277,9 +286,17 @@ async function upload(req,bucket,uid,url){
  const result=await update(bucket,list=>{
   for(const entry of list){
    const f=entry.files.find(f=>f.digest===digest)
+   if(f&&job.replace&&f.id!==job.replace)return {conflict:true,discard:true}
    if(f)return {duplicate:true,book:entry.id,discard:f.id!==fid}
   }
   let entry=book?list.find(x=>x.id===book):kind==='audio'&&folder&&list.find(x=>x.folder===folder&&x.kind==='audio')
+  if(job.replace){
+   const target=entry?.files.find(f=>f.id===job.replace)
+   if(!target||(target.blob||target.id)!==job.previous)return {conflict:true,discard:true}
+   Object.assign(target,{blob:fid,size,digest,seconds})
+   entry.revision=id()
+   return {book:entry.id,updated:true}
+  }
   if(book)check(entry&&entry.kind==='audio',409)
   if(!entry){
    const title=(kind==='audio'&&folder?folder.split('/').pop():name.replace(/\.[^.]+$/,''))
@@ -290,12 +307,14 @@ async function upload(req,bucket,uid,url){
    }
    list.unshift(entry)
   }
+  if(entry.files.length)entry.revision=id()
   entry.files.push({id:fid,name,seconds,size,digest})
   entry.files.sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}))
   return {book:entry.id,needsCover:!entry.details.cover}
  })
  if(result.discard)await bucket.delete(object)
  await bucket.delete(key)
+ check(!result.conflict,409)
  return json(result)
 }
 
@@ -304,6 +323,7 @@ async function serve(req,bucket,file,u){
  const headers=new Headers({'Content-Type':type,'Accept-Ranges':'bytes','Content-Length':String(size)})
  if(u.searchParams.has('download')||['epub','cbz','fb2'].includes(ext(file.name)))
   headers.set('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(file.name))
+ if(file.blob)headers.set('Cache-Control','private, no-store')
  const r=req.headers.get('Range')
  let range
  if(r){
@@ -315,7 +335,7 @@ async function serve(req,bucket,file,u){
   headers.set('Content-Range','bytes '+start+'-'+end+'/'+size)
   headers.set('Content-Length',String(range.length))
  }
- const obj=req.method==='HEAD'?null:await bucket.get(file.source||'v1/media/'+file.id,{...(range?{range}:{}),...(file.source?{onlyIf:{etagMatches:file.etag}}:{})})
+ const obj=req.method==='HEAD'?null:await bucket.get(file.blob?'v1/media/'+file.blob:file.source||'v1/media/'+file.id,{...(range?{range}:{}),...(file.source&&!file.blob?{onlyIf:{etagMatches:file.etag}}:{})})
  check(req.method==='HEAD'||obj,404)
  if(obj)check(obj.body,409)
  return new Response(obj?.body||null,{status:range?206:200,headers})

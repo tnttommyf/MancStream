@@ -346,7 +346,7 @@ async function load(verified){
   setTimeout(sync,60000)
  }
 }
-async function upload(files,book='',group='',parent=main){
+async function upload(files,book='',group='',parent=main,replace=''){
  const meter=el('progress','',parent);meter.max=1
  let duplicates=0
  for(const file of files){
@@ -355,7 +355,7 @@ async function upload(files,book='',group='',parent=main){
   const folder=group||(file.audioPath||file.webkitRelativePath)?.split('/').slice(0,-1).join('/')||(tags.album?'album/'+(tags.author||'')+'/'+tags.album:'')
   const metadata={title:group?undefined:folder?tags.album:tags.title,author:tags.author,narrator:tags.narrator}
   if(inAudioApp)say(file.name+' …')
-  const {id,offset,chunk}=await api('upload',{metadata:area==='audio'?metadata:undefined,seconds:tags.seconds||await window.r2Portal?.duration(file),name:file.name,size:file.size,modified:file.lastModified,folder,book})
+  const {id,offset,chunk}=await api('upload',{...(replace?{replace}:{}),metadata:area==='audio'?metadata:undefined,seconds:tags.seconds||await window.r2Portal?.duration(file),name:file.name,size:file.size,modified:file.lastModified,folder,book})
   let pos=offset
   do{
    const block=file.slice(pos,pos+(chunk||4*1024*1024))
@@ -379,6 +379,17 @@ function edit(b){
  const fields={}
  for(const [k,l] of Object.entries({title:t('Title','Titel'),author:t('Author','Autor'),narrator:t('Narrator','Sprecher'),series:t('Series','Reihe'),genre:'Genre',language:t('Language','Sprache'),description:t('Description','Beschreibung')})){
   fields[k]=field(l,k==='description'?'textarea':'text');fields[k].value=b.details[k]||''
+ }
+ if(lib.owner&&window.r2Portal){
+  const target=select(b.files.map(f=>[f.id,f.name]),()=>{})
+  const replacement=field(t('Replacement file (same format)','Ersatzdatei (gleiches Format)'),'file')
+  const change=btn(t('Replace file','Datei ersetzen'),async()=>{
+   if(!replacement.files.length)return say(t('Choose a file','Datei auswählen'))
+   const original=b.files.find(f=>f.id===target.value)
+   if(!original||!confirm(t('Replace ','Ersetzen: ')+original.name+'?'))return
+   change.disabled=true
+   try{await upload(replacement.files,b.id,'',main,original.id)}finally{change.disabled=false}
+  })
  }
  const cover=field('Cover (JPEG, PNG)','file')
  const shared=!shelfPage&&area==='audio'&&window.r2Portal?field(t('Share with library readers','Für Bibliotheksnutzer freigeben'),'checkbox'):null

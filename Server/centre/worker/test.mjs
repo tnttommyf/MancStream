@@ -89,6 +89,33 @@ test('private R2 library',async t=>{
   assert.equal(!!res.duplicate,duplicate)
  }
  assert.equal((await library(guest)).books.length,2)
+ for(const original of (await library(paired)).books){
+  const target=original.files[0],bid=original.id
+  const info={book:bid,replace:target.id,name:target.name,size:3}
+  assert.equal((await call('upload',paired,info)).status,403)
+  await call('progress/'+bid,paired,{page:11,file:target.id})
+  const bytes=new Uint8Array([9,2,original.kind==='audio'?3:4])
+  for(const retry of [false,true]){
+   const j=await (await call('upload',owner,info)).json()
+   const r=await (await call('upload/'+j.id+'?offset=0',owner,bytes)).json()
+   assert.equal(r.book,bid)
+   assert.equal(retry?r.duplicate:r.updated,true)
+  }
+  const changed=(await library(paired)).books.find(b=>b.id===bid)
+  assert.ok(changed.revision)
+  assert.equal(changed.files.length,1)
+  assert.equal(changed.files[0].id,target.id)
+  assert.equal(changed.data.page,11)
+  assert.equal((await library(owner)).books.find(b=>b.id===bid).data.page,undefined)
+  assert.deepEqual(new Uint8Array(await (await call('file/'+target.id,paired)).arrayBuffer()),bytes)
+  await call('edit/'+bid,owner,{title:'updated'})
+  const edited=(await library(paired)).books.find(b=>b.id===bid)
+  assert.notEqual(changed.revision,edited.revision)
+  assert.equal(edited.details.title,'updated')
+  await call('progress/'+bid,paired,{page:12})
+  assert.equal((await library(paired)).books.find(b=>b.id===bid).revision,edited.revision)
+  assert.equal((await library(paired)).books.length,2)
+ }
  assert.equal((await call('delete/'+book.id,owner,{})).status,200)
  assert.equal((await call(file,guest)).status,404)
 })

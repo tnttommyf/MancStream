@@ -48,3 +48,12 @@ call('/admin/device',admin,{'id':device,'enable':False})
 call('/v1/catalog',code=403)
 call('/v1/asset/'+item['image'],code=403)
 print('Health, 11 originals, device grant/revoke, ZIP traversal and rollback, new slot and SHA256 passed')
+
+from server import book_notices
+for kind in ('audio','books'):
+    original={'id':'book-1','kind':kind,'data':{'page':1}}
+    changed={**original,'revision':'second'}
+    assert book_notices([original])==book_notices([{**original,'data':{'page':9}}])
+    assert book_notices([changed,changed])==[{'kind':kind,'id':'book-1:second'}]
+    assert book_notices([{**changed,'shared':False}])==[]
+print('Both shelves: revision notifications, progress independence, deduplication and sharing passed')
