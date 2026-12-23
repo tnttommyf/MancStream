@@ -50,6 +50,23 @@ final class LibraryPane {
             });
         }
         browser.setWebViewClient(new WebViewClient(){
+            @Override public void onPageFinished(WebView page,String address){
+                String cover=url.getQueryParameter("cover");
+                if(cover==null||!cover.matches("1[1-5]")||closed)return;
+                try(java.io.InputStream in=host.getAssets().open("metallic.css")){
+                    java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
+                    byte[] buf=new byte[4096];int n;
+                    while((n=in.read(buf))!=-1)data.write(buf,0,n);
+                    String css=data.toString("UTF-8");
+                    if(youtube)try(java.io.InputStream art=host.getAssets().open("full-"+cover+".jpg")){
+                        data.reset();
+                        while((n=art.read(buf))!=-1)data.write(buf,0,n);
+                        css+="body[data-full]{--artwork:url(data:image/jpeg;base64,"+
+                            android.util.Base64.encodeToString(data.toByteArray(),android.util.Base64.NO_WRAP)+")}";
+                    }
+                    page.evaluateJavascript("if(location.origin==='https://mancstream.tnttommy-f.workers.dev'&&!document.getElementById('metal239')){document.body.dataset.full='"+cover+"';const sheet=document.createElement('style');sheet.id='metal239';sheet.textContent="+org.json.JSONObject.quote(css)+";document.head.appendChild(sheet)}",null);
+                }catch(java.io.IOException ignored){}
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
                 Uri u=r.getUrl();
                 if("/youtube".equals(url.getPath()) && "https".equals(u.getScheme())){

@@ -105,6 +105,28 @@ final class Xtream {
             return value.getAsJsonObject();
         }
     }
+    JSONArray guide(String id)throws Exception{
+        if(!id.matches("[0-9]+"))return new JSONArray();
+        JsonElement list=object("get_short_epg&stream_id="+id+"&limit=100").get("epg_listings");
+        TreeMap<Long,JSONObject> sorted=new TreeMap<>();
+        if(list!=null&&list.isJsonArray())for(JsonElement value:list.getAsJsonArray()){
+            if(!value.isJsonObject())continue;
+            JsonObject row=value.getAsJsonObject();
+            try{
+                long start=Long.parseLong(text(row,"start_timestamp"))*1000L;
+                long end=Long.parseLong(text(row,"stop_timestamp"))*1000L;
+                String title=text(row,"title");
+                if(end<=start||title.isEmpty())continue;
+                try{
+                    byte[] data=java.util.Base64.getDecoder().decode(title);
+                    String decoded=new String(data,"UTF-8");
+                    if(!decoded.contains("\ufffd"))title=decoded;
+                }catch(IllegalArgumentException ignored){}
+                sorted.put(start,new JSONObject().put("start",start).put("end",end).put("title",title));
+            }catch(NumberFormatException ignored){}
+        }
+        return new JSONArray(sorted.values());
+    }
     void authenticate()throws Exception{
         JsonElement info=object("").get("user_info");
         if(info==null||!info.isJsonObject())throw new Failure("format");

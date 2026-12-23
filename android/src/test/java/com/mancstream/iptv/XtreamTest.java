@@ -14,6 +14,12 @@ public class XtreamTest {
         JSONArray items=client.catalogue(urls,stage->{});
         assertEquals("",client.warning);
         assertEquals(12002,items.length());
+        JSONArray guide=client.guide("51");
+        assertEquals(2,guide.length());
+        assertEquals("Now",guide.getJSONObject(0).getString("title"));
+        assertEquals("Next",guide.getJSONObject(1).getString("title"));
+        assertEquals(guide.getJSONObject(0).getLong("end"),guide.getJSONObject(1).getLong("start"));
+        assertEquals(0,client.guide("bad").length());
         assertEquals(3,client.account.getInt("max_connections"));
         assertEquals("get_live_categories",items.getJSONObject(0).getString("group"));
         assertEquals("http://127.0.0.1:8080/logos/news.png",items.getJSONObject(0).getString("logo"));

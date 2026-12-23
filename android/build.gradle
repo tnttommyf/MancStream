@@ -7,10 +7,10 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
         applicationId 'com.mancstream.iptv'
-        versionCode = (project.findProperty('mancReleaseCode') ?: '24').toString().toInteger()
-        versionName '2.3.7'
+        versionCode = (project.findProperty('mancReleaseCode') ?: '25').toString().toInteger()
+        versionName '2.3.9'
     }
-    sourceSets.main.assets.srcDirs = ['../Web','src/main/assets']
+    sourceSets.main.assets.srcDirs = ['src/main/assets']
 }
 dependencies {
     androidTestImplementation 'androidx.test:runner:1.6.2'
@@ -31,15 +31,24 @@ dependencies {
 
 // Older Android WebViews cannot parse logical assignments. Keep the shared
 // catalogue byte-identical and ship compatibility copies for these devices only.
+def staged = file("$buildDir/generated/android239")
+def stage239 = tasks.register('stage239', Exec) {
+    inputs.files(fileTree('../Web'),fileTree('../iOSMetallic'),file('../Scripts/ios239.py'),file('../Scripts/android239.py'))
+    outputs.dir staged
+    workingDir '..'
+    commandLine 'python3','-B','Scripts/android239.py',staged.absolutePath
+}
+android.sourceSets.main.assets.srcDir(staged)
 def compatDir = layout.buildDirectory.dir('generated/webviewCompat')
 def compatWeb = tasks.register('prepareWebViewCompat') {
-    inputs.files(fileTree('../Web') { include '*.js', 'index.html' })
+    dependsOn stage239
+    inputs.files(fileTree(staged) { include '*.js', 'index.html' })
     outputs.dir compatDir
     doLast {
         def out = compatDir.get().asFile
         out.mkdirs()
-        def html = file('../Web/index.html').getText('UTF-8')
-        fileTree('../Web').matching { include '*.js' }.each { source ->
+        def html = new File(staged,'index.html').getText('UTF-8')
+        fileTree(staged).matching { include '*.js' }.each { source ->
             def original = source.getText('UTF-8')
             def text = original.replaceAll(/([\w.]+(?:\[[^\]]+\])?)\s*(\|\||\?\?)=/) { all, ref, op ->
                 "${ref}=${ref}${op}"

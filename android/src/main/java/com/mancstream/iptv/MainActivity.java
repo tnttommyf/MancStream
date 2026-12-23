@@ -713,7 +713,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 return true;
             }
             @Override public boolean onDoubleTap(MotionEvent e){
-                if(player!=null)seek(Math.max(0,position()+(e.getX()<view.getWidth()/2?-10000:10000)));
+                if(player!=null&&!locked){full=!full;layoutPlayer();reveal();}
                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);return true;
             }
             @Override public boolean onScroll(MotionEvent a,MotionEvent b,float dx,float dy){
@@ -879,7 +879,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(libraryPanel!=null)m.add(de?"Senderliste":"Channels",this::toggleStations);
         for(String key:new String[]{"intro","recap"})if(opts.optLong(key)>0)m.add((de?"Überspringen · ":"Skip ")+key,()->seek(opts.optLong(key)*1000));
         if(opts.optBoolean("next"))m.add(de?"Nächste Folge":"Next episode",()->{
-            String id=current;stopVideo(false);js("window.nextEpisode("+JSONObject.quote(id)+")");
+            advanceEpisode(false);
         });
         m.add("Mini",()->{
             mini=!mini;int width=mini?(int)(root.getWidth()*.72):-1;
@@ -894,6 +894,62 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             }catch(RuntimeException e){Toast.makeText(this,de?"Nicht unterstützt":"Not supported",Toast.LENGTH_SHORT).show();}
         });
         m.add("Google Cast",()->requestCast(de));m.show();
+    }
+    private LinearLayout episodeBox;
+    private TextView episodeLabel;
+    private ProgressBar episodeProgress;
+    private boolean hasFollowing,automatic,cancelNext;
+    private Boolean carryFull;
+    private long carryDeadline;
+    private void advanceEpisode(boolean ended){
+        if(player==null||!hasFollowing)return;
+        if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
+        String id=current;
+        carryFull=full;carryDeadline=deadline;
+        stopVideo(ended);
+        js("window.nextEpisode("+JSONObject.quote(id)+")");
+    }
+    private void completedVideo(){
+        if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
+        if(!hasFollowing||!automatic||cancelNext){stopVideo(true);return;}
+        showEpisode(0);
+        ExoPlayer owner=player;
+        handler.postDelayed(()->{
+            if(player!=owner||owner==null)return;
+            if(cancelNext)stopVideo(true);else advanceEpisode(true);
+        },250);
+    }
+    private void showEpisode(long left){
+        if(episodeBox==null)return;
+        boolean visible=left>=0&&left<=10000&&!locked&&!cancelNext&&!isInPictureInPictureMode();
+        episodeBox.setVisibility(visible?View.VISIBLE:View.GONE);
+        if(!visible)return;
+        long seconds=(left+999)/1000;
+        episodeLabel.setText(playbackGerman?"Nächste Folge in "+seconds+" Sekunden":"Next episode in "+seconds+" seconds");
+        episodeProgress.setProgress(10-(int)seconds);
+    }
+    private void episodeControls(JSONObject opts){
+        hasFollowing=opts.optBoolean("next")&&libraryPanel==null;
+        automatic=opts.optBoolean("autoPlay",true);
+        cancelNext=false;
+        if(!hasFollowing||!automatic)return;
+        int tint=accent;
+        try{tint=android.graphics.Color.parseColor(opts.optString("uiAccent"));}catch(IllegalArgumentException ignored){}
+        episodeBox=new LinearLayout(this);
+        episodeBox.setVisibility(View.GONE);
+        episodeBox.setGravity(Gravity.CENTER_VERTICAL);
+        episodeBox.setPadding(dp(12),dp(6),dp(6),dp(6));
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xe6000000);bg.setStroke(dp(1),tint);bg.setCornerRadius(dp(15));episodeBox.setBackground(bg);
+        LinearLayout go=new LinearLayout(this);go.setOrientation(LinearLayout.VERTICAL);
+        episodeLabel=text("",14);episodeLabel.setTextColor(tint);go.addView(episodeLabel);
+        episodeProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        episodeProgress.setMax(10);episodeProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(tint));
+        go.addView(episodeProgress,-1,dp(8));go.setGravity(Gravity.CENTER);go.setMinimumHeight(dp(44));
+        go.setOnClickListener(v->advanceEpisode(false));episodeBox.addView(go);
+        icon(episodeBox,CLOSE,playbackGerman?"Abbrechen":"Cancel",()->{cancelNext=true;episodeBox.setVisibility(View.GONE);});
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        lp.topMargin=dp(48);video.addView(episodeBox,lp);
     }
     private void buildHud(JSONObject opts){
         boolean de=playbackGerman;
@@ -948,9 +1004,17 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             t.setOnClickListener(v->{reveal();seek(Math.max(0,position()+delta*1000));});tools.addView(t,dp(40),-1);
         }
         boolean nextEpisode=libraryPanel==null&&opts.optBoolean("next");
-        if(nextEpisode)icon(tools,NEXT,de?"Nächste Folge":"Next episode",()->{
-            String id=current;stopVideo(false);js("window.nextEpisode("+JSONObject.quote(id)+")");
-        });
+        if(nextEpisode){
+            PlayerPanel.Icon next=icon(tools,"M22 2V22M2 2L19 12L2 22Z",de?"Nächste Folge":"Next episode",()->advanceEpisode(false));
+            next.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(42)));
+        }
+        if(libraryPanel==null)icon(transportBar,"M4 12h.2M12 12h.2M20 12h.2",de?"Ton und Untertitel":"Audio and subtitles",()->{
+            PlayerPanel m=new PlayerPanel(this,accent);
+            m.add("Audio",()->tracks(C.TRACK_TYPE_AUDIO));
+            m.add(de?"Untertitel":"Subtitles",()->tracks(C.TRACK_TYPE_TEXT));
+            m.show();
+        }).paint.setStrokeWidth(4);
+        episodeControls(opts);
         clockButton=text("",14);clockButton.setTextColor(accent);clockButton.setGravity(Gravity.CENTER);
         clockButton.setContentDescription(de?"Schlaftimer":"Sleep timer");
         tools.addView(clockButton,new LinearLayout.LayoutParams(0,-1,1));updateTimer();
@@ -1002,7 +1066,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             engine.setOnErrorListener((mp,what,extra)->{if(mp==platform)platformFailure();return true;});
             engine.setOnCompletionListener(mp->{
                 if(mp!=platform)return;
-                if(stations.isEmpty())stopVideo(deadline==0||deadline>System.currentTimeMillis());
+                if(stations.isEmpty())completedVideo();
                 else{closePlatform();surface.setPlayer(player);recover(null,playbackGerman);}
             });
             engine.setOnVideoSizeChangedListener((mp,w,h)->{
@@ -1083,6 +1147,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             hud.setLayoutParams(new FrameLayout.LayoutParams(-1,height,libraryPanel==null?Gravity.CENTER:Gravity.TOP));
             if(pip)hud.setVisibility(View.GONE);
         }
+        if(episodeBox!=null&&pip)episodeBox.setVisibility(View.GONE);
         if(stationNotice!=null&&pip)stationNotice.setVisibility(View.GONE);
         if(height==0)return;
         surface.setLayoutParams(new FrameLayout.LayoutParams(-1,height,libraryPanel==null?Gravity.CENTER:Gravity.TOP));
@@ -1198,6 +1263,66 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         stationPanel.setSelection(Math.max(0,displayed.indexOf(byId.get(current))));
         stationPanel.invalidateViews();
     }
+    private final ExecutorService guideWorker=Executors.newSingleThreadExecutor();
+    private final android.util.LruCache<String,JSONArray> guideData=new android.util.LruCache<>(120);
+    private final android.util.LruCache<String,Long> guideTimes=new android.util.LruCache<>(120);
+    private final Set<String> guidePending=new HashSet<>();
+    private void guideResult(String key,JSONArray data){
+        guidePending.remove(key);
+        guideData.put(key,data);guideTimes.put(key,SystemClock.elapsedRealtime());
+        if(stationPanel!=null)stationPanel.invalidateViews();
+    }
+    private void loadGuide(String id,String key){
+        if(guidePending.size()>=12||!guidePending.add(key))return;
+        JSONObject source=sources.optJSONObject(selected);
+        web.evaluateJavascript("window.liveGuide("+JSONObject.quote(id)+")",raw->{
+            JSONArray local;
+            try{local=new JSONArray(raw);}catch(Exception e){local=new JSONArray();}
+            if(local.length()>0||source==null||!"provider".equals(source.optString("kind"))||!id.matches("xc-live-[0-9]+")||destroyed){
+                guideResult(key,local);return;
+            }
+            guideWorker.execute(()->{
+                JSONArray rows=new JSONArray();
+                try{rows=new Xtream(source).guide(id.substring(8));}catch(Exception ignored){}
+                final JSONArray result=rows;
+                runOnUiThread(()->guideResult(key,result));
+            });
+        });
+    }
+    private String range(JSONObject p){
+        java.text.SimpleDateFormat fmt=new java.text.SimpleDateFormat("HH:mm",Locale.ROOT);
+        return fmt.format(new Date(p.optLong("start")))+" – "+fmt.format(new Date(p.optLong("end")));
+    }
+    private void bindGuide(LinearLayout panel,JSONObject entry){
+        String id=entry.optString("id"),key=selected+":"+id;
+        JSONArray list=guideData.get(key);
+        Long when=guideTimes.get(key);
+        if(list==null||when==null||SystemClock.elapsedRealtime()-when>(list.length()>0?600000:90000))loadGuide(id,key);
+        panel.removeAllViews();panel.setVisibility(View.GONE);
+        if(list==null||list.length()==0)return;
+        long now=System.currentTimeMillis();
+        for(int i=0;i<list.length();i++){
+            JSONObject p=list.optJSONObject(i);
+            if(p==null||p.optLong("end")<=now)continue;
+            boolean later=p.optLong("start")>now;
+            TextView label=text((later?(playbackGerman?"Danach: ":"Next: "):range(p)+" · ")+p.optString("title"),12);
+            panel.addView(label);panel.setVisibility(View.VISIBLE);
+            if(later)break;
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+            bar.setProgress((int)(100*(now-p.optLong("start"))/(p.optLong("end")-p.optLong("start"))));
+            panel.addView(bar,-1,dp(9));
+        }
+        panel.setOnClickListener(v->{
+            ArrayList<String> lines=new ArrayList<>();
+            for(int i=0;i<list.length();i++){
+                JSONObject p=list.optJSONObject(i);
+                if(p!=null)lines.add(android.text.format.DateFormat.format("dd.MM. ",p.optLong("start"))+range(p)+" · "+p.optString("title"));
+            }
+            new AlertDialog.Builder(this).setTitle(entry.optString("name")).setItems(lines.toArray(new String[0]),null)
+                .setPositiveButton(playbackGerman?"Schließen":"Close",null).show();
+        });
+    }
     private void installControls(boolean de,JSONArray stars){
         loadingBox=new LinearLayout(this);
         loadingBox.setGravity(Gravity.CENTER);
@@ -1229,7 +1354,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         search.setSingleLine();search.setHint(de?"Suche":"Search");search.setHintTextColor(0xffcccccc);search.setTextColor(0xffffffff);
         filters.addView(search,new LinearLayout.LayoutParams(0,-2,1));
         View groups=icon(filters,LIST,de?"Kategorien":"Categories",()->{});
-        View favourites=icon(filters,STAR,de?"Lieblingssender":"Favourites",()->{});
+
         libraryPanel.addView(filters);
         stationPanel=new ListView(this);
         libraryPanel.addView(stationPanel,new LinearLayout.LayoutParams(-1,0,1));
@@ -1243,12 +1368,19 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 if(row==null){
                     row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);
                     row.addView(new ImageView(MainActivity.this),dp(48),dp(36));
-                    row.addView(new TextView(MainActivity.this));
+                    LinearLayout stack=new LinearLayout(MainActivity.this);stack.setOrientation(LinearLayout.VERTICAL);
+                    stack.addView(new TextView(MainActivity.this));
+                    LinearLayout guide=new LinearLayout(MainActivity.this);guide.setOrientation(LinearLayout.VERTICAL);
+                    guide.setPadding(dp(12),0,dp(8),dp(8));guide.setFocusable(false);
+                    stack.addView(guide);row.addView(stack,new LinearLayout.LayoutParams(0,-2,1));
+                    row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
                 }
                 JSONObject entry=displayed.get(i);
                 boolean active=current.equals(entry.optString("id"));
                 loadStationIcon((ImageView)row.getChildAt(0),entry.optString("logo"));
-                TextView text=(TextView)row.getChildAt(1);
+                LinearLayout stack=(LinearLayout)row.getChildAt(1);
+                TextView text=(TextView)stack.getChildAt(0);
+                bindGuide((LinearLayout)stack.getChildAt(1),entry);
                 text.setText((active?"▶  ":"")+entry.optString("name"));
                 text.setTextColor(active?accent:0xffffffff);
                 row.setBackgroundColor(active?(accent&0xffffff)|0x33000000:0);
@@ -1282,11 +1414,18 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             });
             popup.show();
         });
-        favourites.setOnClickListener(v->{
-            if(stars==null||stars.length()==0)return;
-            stations.clear();
-            for(int i=0;i<stars.length();i++)if(byId.containsKey(stars.optString(i)))stations.add(byId.get(stars.optString(i)));
-            stationIndex=stations.indexOf(byId.get(current));filter.run();
+        Set<String> saved=new HashSet<>();
+        if(stars!=null)for(int j=0;j<stars.length();j++)saved.add(stars.optString(j));
+        stationPanel.setOnItemLongClickListener((parent,cell,i,key)->{
+            JSONObject row=displayed.get(i);
+            String id=row.optString("id");
+            boolean add=!saved.contains(id);
+            String action=add?(de?"Zu Favoriten hinzufügen":"Add to favourites"):(de?"Aus Favoriten entfernen":"Remove from favourites");
+            new AlertDialog.Builder(this).setTitle(row.optString("name")).setItems(new String[]{action},(dialog,index)->{
+                if(add)saved.add(id);else saved.remove(id);
+                js("window.liveFavourite("+JSONObject.quote(id)+","+add+")");
+            }).setNegativeButton(de?"Abbrechen":"Cancel",null).show();
+            return true;
         });
         stationPanel.setOnItemClickListener((parent,cell,i,key)->{tune(stations.indexOf(displayed.get(i)));stationPanel.invalidateViews();});
         video.addView(libraryPanel);
@@ -1371,6 +1510,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         else loadingBox.setVisibility(View.GONE);
     }
     void play(String id,long seconds,boolean de,JSONObject opts){
+        if(carryFull!=null&&carryDeadline>0&&carryDeadline<=System.currentTimeMillis()){
+            carryFull=null;checkClock();return;
+        }
         playbackGerman=de;platformTried=false;
         clearPreview();
         stopVideo(false);
@@ -1408,7 +1550,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true);
         view.setUseController(false);view.setPlayer(player);
         gestures(view);
-        surface=view;full=stations.isEmpty();
+        surface=view;full=carryFull==null?stations.isEmpty():carryFull;carryFull=null;
         installControls(de,stars);
         buildHud(opts);
         video.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)layoutPlayer();});
@@ -1430,7 +1572,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 }
                 if(state==Player.STATE_ENDED){
                     if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
-                    if(stations.isEmpty())stopVideo(true);
+                    if(stations.isEmpty())completedVideo();
                     else recover(null,de);
                 }
             }
@@ -1444,6 +1586,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     final Runnable tick=new Runnable(){public void run(){
         if(player==null)return;
         updateTimer();
+        if(episodeBox!=null)showEpisode(duration()>0?duration()-position():-1);
+        if(stationPanel!=null&&ticks%15==0&&stationPanel.isShown())stationPanel.invalidateViews();
         if(hud!=null&&hud.isShown()){
             transportIcon.set(running()?PAUSE:PLAY);
             long d=duration();timeline.setEnabled(d>0&&(prepared||player.isCurrentMediaItemSeekable()));
@@ -1465,6 +1609,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         js("window.progress("+JSONObject.quote(current)+","+position()/1000+","+Math.max(0,duration()/1000)+","+ended+")");
     }
     void stopVideo(boolean end){
+        episodeBox=null;episodeLabel=null;episodeProgress=null;
         videoPolicy(false);
         handler.removeCallbacks(tick);handler.removeCallbacks(hideHud);measure(false);hud=null;
         mediaGeneration++;stations.clear();displayed.clear();stationPanel=null;stationNotice=null;libraryPanel=null;surface=null;clockButton=null;
@@ -1510,5 +1655,5 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(!automaticPip && !isInPictureInPictureMode() && running() && pipAllowed())pip();
     }
     @Override public void onBackPressed(){if(player!=null&&full){full=false;layoutPlayer();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
-    @Override protected void onDestroy(){destroyed=true;handler.removeCallbacksAndMessages(null);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;io.shutdownNow();batches.shutdownNow();artwork.shutdownNow();transport.dispatcher().cancelAll();transport.connectionPool().evictAll();if(web.getParent()!=null){root.removeView(web);web.destroy();}super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;handler.removeCallbacksAndMessages(null);if(castManager!=null)castManager.removeSessionManagerListener(castListener,com.google.android.gms.cast.framework.CastSession.class);clearPreview();stopVideo(false);generation++;guideWorker.shutdownNow();io.shutdownNow();batches.shutdownNow();artwork.shutdownNow();transport.dispatcher().cancelAll();transport.connectionPool().evictAll();if(web.getParent()!=null){root.removeView(web);web.destroy();}super.onDestroy();}
 }
