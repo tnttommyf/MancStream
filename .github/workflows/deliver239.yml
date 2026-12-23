@@ -1,0 +1,22 @@
+name: iOS 239
+on:
+  push:
+    branches: [delivery/epg239]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate playlist parser
+        run: |
+          swiftc Sources/Playlist.swift Sources/SleepCountdown.swift Tests/ParserSmoke.swift -o /tmp/parser-smoke
+          /tmp/parser-smoke
+      - name: Verify native Xtream import on port 8080
+        run: |
+          python3 Tests/xtream_server.py &
+          trap 'kill $!' EXIT
+          swiftc Sources/Source.swift Sources/Playlist.swift Sources/Xtream.swift Tests/XtreamSmoke.swift -o /tmp/xc-smoke
+          /tmp/xc-smoke
