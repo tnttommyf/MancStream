@@ -51,11 +51,14 @@ struct ProgrammeRow:View {
             }
             if !shows.isEmpty {
                 Button {guide=true} label:{
-                    TimelineView(.periodic(from:Date(),by:15)){ tick in
+                    // Rebuild programme labels only at schedule boundaries.
+                    TimelineView(.explicit(([Date()]+shows.flatMap {[$0.start,$0.end]}).sorted())){ tick in
                         VStack(alignment:.leading,spacing:3){
                             if let p=shows.first(where:{$0.start<=tick.date && $0.end>tick.date}){
                                 Text(p.title+" · "+range(p)).lineLimit(2)
-                                ProgressView(value:tick.date.timeIntervalSince(p.start)/p.end.timeIntervalSince(p.start)).tint(tint)
+                                TimelineView(.periodic(from:p.start,by:15)){ progress in
+                                    ProgressView(value:min(1,max(0,progress.date.timeIntervalSince(p.start)/p.end.timeIntervalSince(p.start)))).tint(tint)
+                                }
                             }
                             if let p=shows.first(where:{$0.start>tick.date}){
                                 Text((german ? "Danach: ":"Next: ")+p.title).foregroundStyle(.secondary).lineLimit(1)

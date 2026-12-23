@@ -146,6 +146,10 @@ struct PlayerScreen: View {
     @State private var leaving=false
     @State private var nextSeconds:Int?
     @State private var reachedEnd=false
+    @State private var episodeSource:ObjectIdentifier?
+    @State private var observedDuration=0.0
+    @State private var observedPosition=0.0
+    @State private var observedAt=0.0
     @State private var tracksOpen=false
     @StateObject private var captions=SubtitleModel()
     let sample: (Double,Bool) -> Void
@@ -221,8 +225,43 @@ struct PlayerScreen: View {
             notice=false
         }
     }
+    private var currentEpisodeSource:ObjectIdentifier? {
+        if let decoder=session.decoder {return ObjectIdentifier(decoder)}
+        return session.player.currentItem.map { ObjectIdentifier($0) }
+    }
+    private func observeEpisode(_ p:Double){
+        guard let source=currentEpisodeSource else{return}
+        if source != episodeSource {
+            episodeSource=source
+            observedDuration=0
+            observedAt=0
+        }
+        let d=session.duration
+        if d.isFinite && d>observedDuration {observedDuration=d}
+        if session.running && p.isFinite && p>0 {
+            observedPosition=p
+            observedAt=ProcessInfo.processInfo.systemUptime
+        }
+    }
+    private var confirmedEnd:Bool {
+        guard episodeSource != nil,episodeSource==currentEpisodeSource,!failed,!session.expired else{return false}
+        if let decoder=session.decoder {
+            guard decoder.playbackState == .finished,session.decoderFailure==nil else{return false}
+        }else{
+            guard let item=session.player.currentItem,item.status == .readyToPlay,item.error==nil,
+                  session.player.timeControlStatus == .paused else{return false}
+        }
+        return Self.atEpisodeEnd(session.position,session.duration,observedDuration,observedPosition,
+                                 ProcessInfo.processInfo.systemUptime-observedAt)
+    }
+    // A terminal callback alone also occurs on truncated sources.
+    private static func atEpisodeEnd(_ position:Double,_ duration:Double,_ longest:Double,_ last:Double,_ age:Double)->Bool {
+        duration.isFinite && duration>0 && longest>0 && duration+0.5>=longest &&
+        abs(position-duration)<=0.5 && age>=0 && age<=3 &&
+        last>0 && last<=position+0.5 && position-last<=age*2+0.5
+    }
     private func episodeEnded(){
-        guard !leaving,!reachedEnd else{return}
+        guard !leaving,!reachedEnd,confirmedEnd else{return}
         if hasNext && autoPlay && !cancelled && !locked {
             nextSeconds=0
             reachedEnd=true
@@ -231,6 +270,7 @@ struct PlayerScreen: View {
     private func finishEpisode(manual:Bool=false){
         clock.check()
         guard !leaving,!session.expired else{return}
+        if !manual && !confirmedEnd {reachedEnd=false;nextSeconds=nil;return}
         leaving=true
         if manual {savePosition()} else {session.flush(false);report(channel.id,0,0,true)}
         if hasNext && channel.category == .series && (manual || (autoPlay && !cancelled)){
@@ -480,7 +520,7 @@ struct PlayerScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime)) { note in
             if let item = note.object as? AVPlayerItem, item === session.player.currentItem {
                 if channel.category == .live { interrupted=true;return }
-                if channel.category == .series {episodeEnded();return}
+                if channel.category == .series {if session.decoder==nil {episodeEnded()};return}
                 clock.check(); if session.expired { return }; session.flush(false)
                 session.close()
                 report(channel.id,0,0,true)
@@ -506,6 +546,7 @@ struct PlayerScreen: View {
         }
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) { _ in
             let p = session.position
+            if channel.category == .series && !reachedEnd {observeEpisode(p)}
             if ready && p.isFinite && !session.expired { sample(p,session.running) }
             if channel.category == .series && hasNext && autoPlay && !cancelled && !leaving && !reachedEnd && ready && !session.expired {
                 let left=session.duration-p
@@ -526,8 +567,12 @@ struct PlayerScreen: View {
                     ready=engine.isReadyToPlay
                     buffering=engine.loadState != .playable
                     if engine.playbackState == .finished {
-                        if channel.category == .series {episodeEnded();return}
-                        session.close(); report(channel.id,0,0,true);dismiss();return
+                        if channel.category == .series {
+                            episodeEnded()
+                            if leaving {return}
+                        }else{
+                            session.close(); report(channel.id,0,0,true);dismiss();return
+                        }
                     }
                     if session.transition || session.running || engine.playbackState == .paused {decoderStart=Date()}
                     if session.running && session.position.isFinite {lastPosition=session.position}

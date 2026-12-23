@@ -918,14 +918,45 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         stopVideo(ended);
         js("window.nextEpisode("+JSONObject.quote(id)+")");
     }
+    private boolean episodePlayback,endPending;
+    private long observedDuration,observedPosition,observedAt;
+    private int observedGeneration=-1;
+    private void observeEpisode(){
+        if(observedGeneration!=mediaGeneration){
+            observedGeneration=mediaGeneration;
+            observedDuration=observedPosition=observedAt=0;
+        }
+        observedDuration=Math.max(observedDuration,duration());
+        if(running()){
+            observedPosition=position();
+            observedAt=SystemClock.elapsedRealtime();
+        }
+    }
+    static boolean atEpisodeEnd(long position,long duration,long longest,long last,long age){
+        return duration>0&&longest>0&&duration>=longest-500&&position>=duration-500&&position<=duration+500
+            &&age>=0&&age<=3000&&last>0&&last<=position+500&&position-last<=age*2+500;
+    }
+    private boolean confirmedEnd(){
+        if(player==null||observedGeneration!=mediaGeneration||running())return false;
+        if(platform==null){
+            if(player.getPlaybackState()!=Player.STATE_ENDED||player.getPlayerError()!=null)return false;
+        }else if(!prepared)return false;
+        return atEpisodeEnd(position(),duration(),observedDuration,observedPosition,SystemClock.elapsedRealtime()-observedAt);
+    }
     private void completedVideo(){
         if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
-        if(!hasFollowing||!automatic||cancelNext){stopVideo(true);return;}
-        showEpisode(0);
+        if(!episodePlayback){stopVideo(true);return;}
+        if(endPending||!confirmedEnd())return;
+        endPending=true;
+        if(hasFollowing&&automatic&&!cancelNext)showEpisode(0);
         ExoPlayer owner=player;
+        android.media.MediaPlayer alternate=platform;
+        int generation=mediaGeneration;
         handler.postDelayed(()->{
-            if(player!=owner||owner==null)return;
-            if(cancelNext)stopVideo(true);else advanceEpisode(true);
+            if(player!=owner)return;
+            endPending=false;
+            if(platform!=alternate||generation!=mediaGeneration||!confirmedEnd())return;
+            if(!hasFollowing||!automatic||cancelNext)stopVideo(true);else advanceEpisode(true);
         },250);
     }
     private void showEpisode(long left){
@@ -939,6 +970,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     private void episodeControls(JSONObject opts){
         hasFollowing=opts.optBoolean("next")&&libraryPanel==null;
+        JSONObject entry=byId.get(current);
+        episodePlayback=hasFollowing||(entry!=null&&"series".equals(entry.optString("kind")));
+        endPending=false;
         automatic=opts.optBoolean("autoPlay",true);
         cancelNext=false;
         if(!hasFollowing||!automatic)return;
@@ -1279,7 +1313,39 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private void guideResult(String key,JSONArray data){
         guidePending.remove(key);
         guideData.put(key,data);guideTimes.put(key,SystemClock.elapsedRealtime());
-        if(stationPanel!=null)stationPanel.invalidateViews();
+        refreshVisibleGuide(key);
+    }
+    private long lastGuideTick;
+    private void refreshVisibleGuide(String changed){
+        if(stationPanel==null)return;
+        long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime();
+        for(int i=0;i<stationPanel.getChildCount();i++){
+            LinearLayout row=(LinearLayout)stationPanel.getChildAt(i);
+            LinearLayout stack=(LinearLayout)row.getChildAt(1);
+            LinearLayout panel=(LinearLayout)stack.getChildAt(1);
+            JSONObject entry=(JSONObject)row.getTag();
+            if(entry==null)continue;
+            String key=selected+":"+entry.optString("id");
+            if(changed!=null){
+                if(changed.equals(key))bindGuide(panel,entry);
+                continue;
+            }
+            JSONArray list=guideData.get(key);
+            Long when=guideTimes.get(key);
+            if(list==null||when==null||elapsed-when>(list.length()>0?600000:90000))
+                loadGuide(entry.optString("id"),key);
+            if(panel.getTag() instanceof Long && now>=(Long)panel.getTag()){
+                bindGuide(panel,entry);
+                continue;
+            }
+            for(int j=0;j<panel.getChildCount();j++){
+                View child=panel.getChildAt(j);
+                if(!(child instanceof ProgressBar))continue;
+                JSONObject p=(JSONObject)child.getTag();
+                long start=p.optLong("start");
+                ((ProgressBar)child).setProgress((int)(100*(now-start)/(p.optLong("end")-start)));
+            }
+        }
     }
     private void loadGuide(String id,String key){
         if(guidePending.size()>=12||!guidePending.add(key))return;
@@ -1307,20 +1373,22 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         JSONArray list=guideData.get(key);
         Long when=guideTimes.get(key);
         if(list==null||when==null||SystemClock.elapsedRealtime()-when>(list.length()>0?600000:90000))loadGuide(id,key);
-        panel.removeAllViews();panel.setVisibility(View.GONE);
+        panel.removeAllViews();panel.setVisibility(View.GONE);panel.setTag(null);
         if(list==null||list.length()==0)return;
         long now=System.currentTimeMillis();
         for(int i=0;i<list.length();i++){
             JSONObject p=list.optJSONObject(i);
             if(p==null||p.optLong("end")<=now)continue;
             boolean later=p.optLong("start")>now;
+            long boundary=p.optLong(later?"start":"end");
+            if(panel.getTag()==null||boundary<(Long)panel.getTag())panel.setTag(boundary);
             TextView label=text((later?(playbackGerman?"Danach: ":"Next: "):range(p)+" · ")+p.optString("title"),12);
             panel.addView(label);panel.setVisibility(View.VISIBLE);
             if(later)break;
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
             bar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
             bar.setProgress((int)(100*(now-p.optLong("start"))/(p.optLong("end")-p.optLong("start"))));
-            panel.addView(bar,-1,dp(9));
+            bar.setTag(p);panel.addView(bar,-1,dp(9));
         }
         panel.setOnClickListener(v->{
             ArrayList<String> lines=new ArrayList<>();
@@ -1389,6 +1457,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 loadStationIcon((ImageView)row.getChildAt(0),entry.optString("logo"));
                 LinearLayout stack=(LinearLayout)row.getChildAt(1);
                 TextView text=(TextView)stack.getChildAt(0);
+                row.setTag(entry);
                 bindGuide((LinearLayout)stack.getChildAt(1),entry);
                 text.setText((active?"▶  ":"")+entry.optString("name"));
                 text.setTextColor(active?accent:0xffffffff);
@@ -1595,8 +1664,12 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     final Runnable tick=new Runnable(){public void run(){
         if(player==null)return;
         updateTimer();
+        if(episodePlayback&&!endPending)observeEpisode();
         if(episodeBox!=null)showEpisode(duration()>0?duration()-position():-1);
-        if(stationPanel!=null&&ticks%15==0&&stationPanel.isShown())stationPanel.invalidateViews();
+        if(stationPanel!=null&&stationPanel.isShown()&&SystemClock.elapsedRealtime()-lastGuideTick>=15000){
+            lastGuideTick=SystemClock.elapsedRealtime();
+            refreshVisibleGuide(null);
+        }
         if(hud!=null&&hud.isShown()){
             transportIcon.set(running()?PAUSE:PLAY);
             long d=duration();timeline.setEnabled(d>0&&(prepared||player.isCurrentMediaItemSeekable()));
