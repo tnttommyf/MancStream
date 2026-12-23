@@ -54,8 +54,12 @@ async function admin(action,body){
  await p.getByText(/Warte auf Gerätefreigabe/).waitFor()
  await admin('device',{id:device,enable:true})
  await p.getByText('Erneut prüfen').click()
- await p.getByText(/neuesten Stand/).waitFor()
+ await p.getByText('Update herunterladen').click()
+ await p.getByText(/erfolgreich synchronisiert/).waitFor()
+ assert.equal(JSON.parse(local).items.filter(x=>x.id==='mystic-wolves'&&x.version===2&&x.slot===18).length,1)
+ assert.equal(await p.evaluate(()=>fullCovers.length),27)
  const original=local
+ await admin('image',{kind:'design',id:'crystal-snowman',name:'Crystal Snowman',palette:['#102040','#eeeedd','#aabbcc','#303040'],data:fs.readFileSync('Web/full-9.jpg').toString('base64')})
  const body={kind:'design',id:'proof-client',name:'Prüfmotiv',palette:['#102040','#eeeedd','#aabbcc','#303040'],data:fs.readFileSync('Web/full-21.jpg').toString('base64')}
  await admin('image',body)
  await p.getByText('Erneut prüfen').click()
@@ -68,6 +72,8 @@ async function admin(action,body){
  await p.getByText('Update herunterladen').click()
  await p.getByText(/erfolgreich synchronisiert/).waitFor()
  await p.evaluate(()=>go('settings',1))
+ assert.equal(await p.evaluate(()=>fullCovers.length),28)
+ assert.equal(JSON.parse(local).classic[0].slot,9)
  await p.getByText('Prüfmotiv').click()
  await p.waitForFunction(()=>getComputedStyle(document.body,'::before').backgroundImage.includes('data:image/jpeg'))
  const state=await p.evaluate(()=>calls.filter(c=>c.op==='save').at(-1).value)

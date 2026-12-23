@@ -5,6 +5,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from PIL import Image, ImageOps
 
+# These original designs had only permanent numeric app slots.
+CLASSIC = ('royal-blue','golden-luxury','lisas-sunflower','midnight-moon',
+           'liquid-glass-luxury','christmas-luxury','traditional-christmas',
+           'new-year-luxury','new-year-party','crystal-snowman','christmas-glow',
+           'electric-pink','turquoise-purple','emerald-chrome','copper-luxury','black-platinum')
 ROOT = Path(__file__).resolve().parent
 SEED = ROOT/'seed' if (ROOT/'seed').is_dir() else ROOT.parents[1]/'Web'
 STORE = Path(os.getenv('CONTENT_DIR','/data'))
@@ -42,6 +47,20 @@ def init():
             if digest(data)!=d['image']:raise RuntimeError('Invalid seed')
             db.execute('INSERT OR IGNORE INTO assets VALUES(?,?)',(d['image'],data))
             db.execute('INSERT OR IGNORE INTO entries VALUES(?,?,?,1)',(d['id'],d['slot'],json.dumps(d)))
+
+        # Publish one real preview revision, preserving the original full JPEG.
+        current=json.loads(db.execute("SELECT doc FROM entries WHERE id='mystic-wolves'").fetchone()[0])
+        if current['version']==1 and current['slot']==18 and current['preview']==current['image']:
+            raw=db.execute('SELECT jpeg FROM assets WHERE hash=?',(current['image'],)).fetchone()[0]
+            thumb=io.BytesIO()
+            with Image.open(io.BytesIO(raw)) as image:
+                image.thumbnail((240,420))
+                image.save(thumb,'JPEG',quality=86,optimize=True)
+            data=thumb.getvalue()
+            current.update(version=2,preview=digest(data))
+            db.execute('INSERT OR IGNORE INTO assets VALUES(?,?)',(current['preview'],data))
+            db.execute('UPDATE entries SET doc=? WHERE id=?',(json.dumps(current),current['id']))
+            db.execute('UPDATE state SET revision=revision+1')
 
 def worker(path,body=None,cookie=''):
     c=http.client.HTTPSConnection('mancstream.tnttommy-f.workers.dev',timeout=6)
@@ -106,8 +125,11 @@ def publish(db,doc,raw):
     old=db.execute('SELECT doc FROM entries WHERE id=?',(uid,)).fetchone()
     if old:
         prev=json.loads(old[0])
-        if prev['kind']!=kind or prev['slot']<27:raise ValueError()
+        if prev['kind']!=kind:raise ValueError()
         slot,version=prev['slot'],prev['version']+1
+    elif uid in CLASSIC:
+        if kind!='design':raise ValueError()
+        slot,version=CLASSIC.index(uid),2
     else:
         slot=db.execute('SELECT max(slot)+1 FROM entries').fetchone()[0]
         if slot>=316:raise ValueError()
@@ -135,8 +157,10 @@ class Handler(BaseHTTPRequestHandler):
         path=self.path
         post=self.command=='POST'
         if path=='/health':
-            with database() as db:db.execute('SELECT revision FROM state').fetchone()
-            return self.reply(200,{'ok':True,'schema':1})
+            with database() as db:
+                row=json.loads(db.execute("SELECT doc FROM entries WHERE id='mystic-wolves'").fetchone()[0])
+                ready=row['version']>=2 and db.execute('SELECT 1 FROM assets WHERE hash=?',(row['preview'],)).fetchone() is not None
+            return self.reply(200,{'ok':True,'schema':1,'designRevision241':ready})
         if not post and path in ('/','/admin','/admin.js'):
             js=path.endswith('.js')
             return self.reply(200,(ROOT/('admin.js' if js else 'admin.html')).read_bytes(),'text/javascript' if js else 'text/html; charset=utf-8')
@@ -147,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/admin/state' and not post:
                 with database() as db:
                     return self.reply(200,dict(devices=[r[0] for r in db.execute('SELECT id FROM devices')],
-                         items=[json.loads(r[0]) for r in db.execute('SELECT doc FROM entries WHERE visible=1 ORDER BY slot')],library=bool(LIBRARY)))
+                         items=[json.loads(r[0]) for r in db.execute('SELECT doc FROM entries WHERE visible=1 ORDER BY slot')],classicIDs=CLASSIC,library=bool(LIBRARY)))
             if not post:return self.reply(405,{})
             length=int(self.headers.get('Content-Length','0'))
             if not 0<length<=25165824 or self.headers.get('Transfer-Encoding'):return self.reply(413,{})
@@ -181,7 +205,9 @@ class Handler(BaseHTTPRequestHandler):
                 items=[json.loads(r[0]) for r in db.execute('SELECT doc FROM entries WHERE visible=1 ORDER BY slot')]
                 try:listing=books()
                 except Exception:return self.reply(503,{'error':'library'})
-                return self.reply(200,dict(schema=1,revision=revision,items=items,books=listing))
+                return self.reply(200,dict(schema=1,revision=revision,books=listing,
+                    items=[x for x in items if x['slot']>=16],
+                    classic=[x for x in items if x['slot']<16]))
             if re.fullmatch('/v1/asset/[a-f0-9]{64}',path):
                 key=path.split('/')[-1]
                 row=db.execute("""SELECT jpeg FROM assets WHERE hash=? AND EXISTS(
