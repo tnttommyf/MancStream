@@ -537,7 +537,7 @@ export class WatchRoom {
  find(role){return this.peers().find(s=>s.deserializeAttachment()?.role===role)}
  webSocketMessage(ws,raw){
   try{
-   if(typeof raw!=='string'||raw.length>1024)throw Error()
+   if(typeof raw!=='string'||raw.length>2048)throw Error()
    const m=JSON.parse(raw), a=ws.deserializeAttachment(), now=Date.now()
    const host=this.find('host'),guest=this.find('guest')
    if(!a.role){
@@ -558,6 +558,15 @@ export class WatchRoom {
        !/^[\p{L}\p{N} ]+$/u.test(title)||typeof year!=='string'||!/^([0-9]{4})?$/.test(year)||
        ![season,episode].every(i=>Number.isSafeInteger(i)&&i>=0))throw Error()
      const media={kind,title,year,season,episode}
+     if(m.media.protocol===2){
+      const {aliases,language,edition,content,parent,tmdb}=m.media
+      if(!Array.isArray(aliases)||aliases.length>3||aliases.some(x=>typeof x!=='string'||x.length>240||!/^[\p{L}\p{N} ]+$/u.test(x))||
+         ![language,edition,content,parent,tmdb].every(x=>typeof x==='string')||
+         !/^[a-z]{2}$/.test(language)||!/^[a-z ]{0,32}$/.test(edition)||
+         !/^(xc-(movie|series)-[0-9]{1,20})?$/.test(content)||!/^(xc-(show|series)-[0-9]{1,20})?$/.test(parent)||
+         !/^[0-9]{0,15}$/.test(tmdb))throw Error()
+      Object.assign(media,{protocol:2,aliases,language,edition,content,parent,tmdb})
+     }
      if(typeof m.key==='string'&&/^[a-f0-9]{64}$/.test(m.key)){
       record={since:now,media,key:m.key}
       this.saveInvite(record);this.welcome(ws,record)
@@ -567,7 +576,10 @@ export class WatchRoom {
      }
      this.ctx.storage.setAlarm(now+900000)
     }else if(m.op==='join'&&!guest&&(record||host)&&now-(record||host.deserializeAttachment()).since<900000){
-     ws.serializeAttachment({role:'guest',since:now,persistent:!!record})
+     if(((record||host.deserializeAttachment()).media.protocol===2)!==(m.protocol===2)){
+      ws.close(4010,'Update Watch Together');return
+     }
+     ws.serializeAttachment({role:'guest',since:now,persistent:!!record,protocol:m.protocol===2?2:1})
      ws.send(JSON.stringify({role:'guest',media:(record||host.deserializeAttachment()).media}))
     }else ws.close(4003,'Unavailable')
     return
@@ -596,6 +608,9 @@ export class WatchRoom {
   if(a?.persistent&&a.role==='host'){
    const guest=this.find('guest')
    if(guest?.deserializeAttachment().ready&&Date.now()-a.since<900000)guest.send(JSON.stringify({play:false,p:a.p||0,seek:false}))
+  }else if(a?.role==='guest'&&a.ready&&a.protocol===2){
+   this.readInvite();this.clearInvite()
+   this.find('host')?.close(1000,'Ended')
   }else if(a?.role==='host'||a?.ready)for(const peer of this.peers())if(peer!==ws)peer.close(1000,'Ended')
   if(ws.readyState===2)ws.close(1000)
  }
