@@ -1,0 +1,24 @@
+name: Protected IPA delivery
+on:
+  push:
+    branches: [delivery/ios243-test]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DRAFT: repos/tnttommyf/MancStream/releases/495301874
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eo pipefail
+          test "$(gh api "$DRAFT" --jq .draft)" = true
+          test "$(gh run view 51450461526 --json headSha --jq .headSha)" = fac30788b06871f6b44222b27334b1fce443d62a
+          gh run download 51450461526 -n MancStream-IPA
+          unzip -tq MancStream-2.4.3.ipa
+          python3 Tests/package.py MancStream-2.4.3.ipa
+          python3 -c 'import zipfile,plistlib; p=plistlib.loads(zipfile.ZipFile("MancStream-2.4.3.ipa").read("Payload/MancStream.app/Info.plist")); assert (p["CFBundleShortVersionString"],p["CFBundleVersion"])==("2.4.3","25")'
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary @MancStream-2.4.3.ipa "https://uploads.github.com/$DRAFT/assets?name=MancStream-2.4.3.ipa" -o /tmp/upload.json
