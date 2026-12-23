@@ -32,6 +32,31 @@ async function update(bucket,change){
  }
  check(false,409)
 }
+async function lookupArtwork(details,raw){
+ const isbn=String(raw||'').replace(/[ -]/g,'').toUpperCase()
+ const ok=/^97[89]\d{10}$/.test(isbn)?
+  [...isbn].reduce((n,c,i)=>n+Number(c)*(i%2?3:1),0)%10===0:
+  /^\d{9}[\dX]$/.test(isbn)&&[...isbn].reduce((n,c,i)=>n+(c==='X'?10:Number(c))*(10-i),0)%11===0
+ let key
+ if(ok)key='isbn/'+isbn
+ else{
+  const norm=s=>String(s||'').normalize('NFC').trim().toLowerCase().replace(/\s+/g,' ')
+  const {title,author,series}=details
+  if(!title||!author||title.length>180||author.length>110||/[\\/<>@]/.test(title+author))return
+  const params=new URLSearchParams({title,author,fields:'title,author_name,cover_i,series',limit:'5'})
+  const result=await fetch('https://openlibrary.org/search.json?'+params,{signal:AbortSignal.timeout(6000)})
+  if(!result.ok)throw new Response(null,{status:503})
+  const {docs,numFound}=await result.json(),hit=docs?.[0]
+  if(numFound!==1||!Number.isSafeInteger(hit?.cover_i)||norm(hit.title)!==norm(title)||
+    !hit.author_name?.some(a=>norm(a)===norm(author))||
+    (series&&!hit.series?.some(s=>norm(s)===norm(series))))return
+  key='id/'+hit.cover_i
+ }
+ const result=await fetch('https://covers.openlibrary.org/b/'+key+'-M.jpg?default=false',{signal:AbortSignal.timeout(6000)})
+ if(!result.ok||!/^image\/(jpeg|png)/.test(result.headers.get('Content-Type'))||Number(result.headers.get('Content-Length'))>5242880)return
+ const data=await result.arrayBuffer()
+ if(data.byteLength<=5242880)return data
+}
 async function route(req,env){
  const u=new URL(req.url),path=u.pathname,bucket=env.LIBRARY
  const post=req.method==='POST'
@@ -168,16 +193,21 @@ async function route(req,env){
   }
   check(false,409)
  }
- if(op==='cover'){
+ const lookup=post&&op==='lookup'
+ const fill=lookup||u.searchParams.get('fill')==='1'
+ if(op==='cover'||lookup){
   const name='v1/covers/'+bid
   if(!post){
    const obj=await bucket.get(name);check(obj,404)
    return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata.contentType}})
   }
-  const data=await req.arrayBuffer(),a=new Uint8Array(data)
+  if(fill&&b.details.cover)return json(true)
+  const data=lookup?await lookupArtwork(b.details,(await req.json()).isbn):await req.arrayBuffer()
+  if(!data)return json(false)
+  const a=new Uint8Array(data)
   const png=a[0]===137&&a[1]===80&&a[2]===78&&a[3]===71
   check(png||(a[0]===255&&a[1]===216&&a[2]===255),415)
-  await bucket.put(name,data,{httpMetadata:{contentType:png?'image/png':'image/jpeg'}})
+  await bucket.put(name,data,{...(fill?{onlyIf:{etagDoesNotMatch:'*'}}:{}),httpMetadata:{contentType:png?'image/png':'image/jpeg'}})
   await update(bucket,list=>{list.find(x=>x.id===bid).details.cover=true})
   return json(true)
  }
@@ -185,6 +215,7 @@ async function route(req,env){
   const d=await req.json()
   await update(bucket,list=>{
    const entry=list.find(x=>x.id===bid);check(entry,404)
+   if(fill)check(JSON.stringify(d.before)===JSON.stringify([entry.details.title,entry.details.author]),409)
    if(entry.kind==='audio'&&typeof d.shared==='boolean')entry.shared=d.shared
    for(const k of ['title','author','narrator','description','series','genre','language'])
     if(typeof d[k]==='string')entry.details[k]=d[k].slice(0,8000)

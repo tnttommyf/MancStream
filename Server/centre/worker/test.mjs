@@ -16,7 +16,7 @@ test('private R2 library',async t=>{
  const address=(await library(owner)).address.split('#')[1]
  assert.equal((await call('device','',{address:'bad'})).status,403)
  const guest=await session(await call('device','',{address}))
- for(const path of ['upload','delete/book','edit/book','cover/book'])assert.equal((await call(path,guest,{})).status,403)
+ for(const path of ['upload','delete/book','edit/book','cover/book','lookup/book'])assert.equal((await call(path,guest,{})).status,403)
  const r2=await mf.getR2Bucket('LIBRARY')
  await r2.put('Bücher/Krimi/Überblick.TXT','private text')
  await r2.put('v1/archive/secret.txt','private')
@@ -47,7 +47,7 @@ test('private R2 library',async t=>{
  assert.equal((await (await call('pair',paired,{})).json()).ready,true)
  assert.equal((await call('library',await session(await call('pair','',{})))).status,401)
  assert.equal(await (await call(filePath,paired)).text(),'private text')
- for(const path of ['upload','delete/book','edit/book','cover/book'])assert.equal((await call(path,paired,{})).status,403)
+ for(const path of ['upload','delete/book','edit/book','cover/book','lookup/book'])assert.equal((await call(path,paired,{})).status,403)
  await call('progress/'+direct.id,paired,{page:7})
  assert.equal((await library(paired)).books[0].data.page,7)
  assert.equal((await library(owner)).books[0].data.page,undefined)
@@ -139,4 +139,24 @@ test('Mobile YouTube return requires the matching WebView cookie and exchanges c
  assert.equal((await call('api/finish/youtube',saved,payload)).status,403)
  assert.equal(exchanges,1)
  assert.equal((await call('api/disconnect/youtube',saved,{})).status,200)
+})
+test('cover metadata requires a valid ISBN or a unique exact title and author',async()=>{
+ const lookup=Function('fetch',moduleText.slice(moduleText.indexOf('async function lookupArtwork'),moduleText.indexOf('async function route('))+';return lookupArtwork')
+ const calls=[]
+ let numFound=2
+ const get=lookup(async url=>{
+  calls.push(url)
+  if(url.includes('search.json'))return Response.json({numFound,docs:[{title:'Demo',author_name:['Muster'],cover_i:123}]})
+  return new Response(new Uint8Array([255,216,255]),{headers:{'Content-Type':'image/jpeg'}})
+ })
+ const meta={title:'Demo',author:'Muster'}
+ assert.equal(await get(meta),undefined)
+ numFound=1
+ assert.equal(await get({...meta,author:'Other'}),undefined)
+ assert.equal(await get({...meta,series:'Volume 2'}),undefined)
+ assert.equal((await get(meta)).byteLength,3)
+ assert.match(calls.at(-1),/id\/123-M/)
+ assert.equal(await get({},'9780306406158'),undefined)
+ assert.equal((await get({},'9780306406157')).byteLength,3)
+ assert.match(calls.at(-1),/isbn\/9780306406157-M/)
 })

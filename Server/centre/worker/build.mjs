@@ -1,6 +1,6 @@
 import {build} from 'esbuild'
 import {readFileSync} from 'node:fs'
-await build({stdin:{contents:readFileSync('reader.js','utf8')+'\n'+readFileSync('../static/portal.js','utf8'),resolveDir:process.cwd()},bundle:true,platform:'browser',outfile:'dist/portal.txt'})
+await build({stdin:{contents:readFileSync('reader.js','utf8')+'\n'+readFileSync('artwork239.js','utf8')+'\n'+readFileSync('../static/portal.js','utf8'),resolveDir:process.cwd()},bundle:true,platform:'browser',outfile:'dist/portal.txt'})
 await build({entryPoints:['audio.js'],bundle:true,minify:true,platform:'browser',outfile:'dist/audio.txt',legalComments:'inline'})
 const {writeFileSync}=await import('node:fs')
 const style=readFileSync('cover.css','utf8')

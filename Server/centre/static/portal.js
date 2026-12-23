@@ -329,6 +329,7 @@ async function load(verified){
   }
  }
  render()
+ if(shelfPage&&lib.owner&&window.r2Portal&&/iPhone|iPad|iPod/.test(navigator.userAgent))enrich239(lib,list,render).catch(()=>{})
  if(shelfPage&&lib.guest&&window.r2Portal){
   async function sync(){
    if(!list.isConnected)return

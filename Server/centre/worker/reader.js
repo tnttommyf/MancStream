@@ -72,7 +72,7 @@ window.r2Portal={duration,bookPages}
 
 // Extract only metadata and the publisher-designated image. Skip large or
 // ambiguous archives without interrupting an otherwise successful import.
-async function embeddedCover(file){
+async function embeddedCover(file,meta={}){
  if(!/[.](epub|cbz)$/i.test(file.name)||file.size>32*1024*1024)return
  const data=new Uint8Array(await file.arrayBuffer())
  const get=(name,limit)=>unzipSync(data,{filter:e=>e.name===name&&e.originalSize<=limit})[name]
@@ -86,6 +86,9 @@ async function embeddedCover(file){
   const path=xml('META-INF/container.xml')?.querySelector('rootfile')?.getAttribute('full-path')
   if(!path)return
   const opf=xml(path)
+  meta.title=opf?.querySelector('metadata title')?.textContent
+  meta.author=opf?.querySelector('metadata creator')?.textContent
+  meta.isbn=Array.from(opf?.querySelectorAll('metadata identifier')||[]).map(x=>x.textContent.replace(/^urn:isbn:/i,'').replace(/[ -]/g,'')).find(x=>/^(?:97[89]\d{10}|\d{9}[\dX])$/.test(x))
   const id=opf?.querySelector('meta[name="cover"]')?.getAttribute('content')
   const cover=opf?.querySelector('item[properties~="cover-image"]')||
     (id&&Array.from(opf?.querySelectorAll('item')||[]).find(x=>x.getAttribute('id')===id))

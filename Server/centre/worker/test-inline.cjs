@@ -7,7 +7,7 @@ const mf=new Miniflare({modules:true,script:fs.readFileSync(__dirname+'/dist/sta
  const b=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']})
  try{
  async function browser(path){
- const p=await b.newPage({viewport:{width:375,height:812}})
+ const p=await b.newPage({userAgent:'Test iPhone',viewport:{width:375,height:812}})
  p.setDefaultTimeout(5000)
  p.on('pageerror',e=>console.log(e.message))
  let cookie=''
@@ -56,6 +56,33 @@ const mf=new Miniflare({modules:true,script:fs.readFileSync(__dirname+'/dist/sta
   await p.getByText('2 / 2',{exact:true}).waitFor()
   console.log('PDF rendered in place and changed pages')
  }
+ const r2=await mf.getR2Bucket('LIBRARY')
+ const {zipSync,strToU8}=require('fflate')
+ const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+ const epub=zipSync({
+  'META-INF/container.xml':strToU8('<container><rootfile full-path="package.opf"/></container>'),
+  'package.opf':strToU8('<package><metadata xmlns:dc="urn:dc"><dc:title>Demo_Buch</dc:title><dc:creator>Max Muster</dc:creator></metadata><manifest><item properties="cover-image" href="cover.png"/></manifest></package>'),
+  'cover.png':image
+ })
+ await r2.put('Original.epub',epub)
+ await p.evaluate(async()=>{
+  const files=(await (await fetch('/api/objects')).json()).files
+  await fetch('/api/objects',{method:'POST',headers:{'X-MancStream':'1'},body:JSON.stringify({files})})
+ })
+ await p.goto(url('books'))
+ await p.getByText('Demo Buch').waitFor()
+ await p.getByText('Max Muster').waitFor()
+ await p.locator('.readTitle img').first().waitFor()
+ const coverPath=await p.locator('.readTitle img').first().getAttribute('src')
+ const id=coverPath.split('/').pop()
+ assert.deepEqual(Buffer.from(await (await r2.get('v1/covers/'+id)).arrayBuffer()),image)
+ await p.evaluate(async path=>{
+  const send=(path,n)=>fetch(path,{method:'POST',headers:{'X-MancStream':'1'},body:new Uint8Array([255,216,255,n])})
+  await send(path,10);await send(path+'?fill=1',11)
+ },coverPath)
+ assert.equal(new Uint8Array(await (await r2.get('v1/covers/'+id)).arrayBuffer())[3],10)
+ assert.deepEqual(Buffer.from(await (await r2.get('Original.epub')).arrayBuffer()),Buffer.from(epub))
+ console.log('Original EPUB, OPF, conditional replacement passed')
  const lisa=await browser(url('audio'))
  lisa.setDefaultTimeout(12000)
  const msg=await lisa.getByText('Warte auf Freigabe',{exact:false}).innerText()
@@ -65,6 +92,8 @@ const mf=new Miniflare({modules:true,script:fs.readFileSync(__dirname+'/dist/sta
  await lisa.locator('.readTitle').first().waitFor()
  await lisa.goto(url('books'))
  await lisa.locator('.readTitle').first().waitFor()
+ await lisa.getByText('Demo Buch').waitFor()
+ assert.equal(await lisa.locator('.readTitle img').first().getAttribute('src'),coverPath)
  assert.equal(await lisa.locator('.pencil,input[type=file],.imports').count(),0)
  const g=await browser(account)
  await g.getByText('Mit privater Adresse öffnen').click()
