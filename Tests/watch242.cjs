@@ -12,6 +12,7 @@ const online=process.env.WATCH_ONLINE==='1'
   const p=await b.newPage()
   p.setDefaultTimeout(9000)
   p.on('pageerror',e=>errors.push(e.message))
+  if(online)p.on('websocket',s=>s.on('framereceived',({payload})=>{const m=JSON.parse(payload);console.log(apple?'iOS':'Android',m.role||'sync',m.media?.protocol,m.start)}))
   p.on('websocket',s=>s.on('socketerror',()=>errors.push('WebSocket failure')))
   await p.addInitScript(({apple,saved})=>{
    window.calls=[]
@@ -63,8 +64,11 @@ const online=process.env.WATCH_ONLINE==='1'
    assert.notEqual(code,previous);previous=code
    await g.fill('#code',' '+code.slice(0,3)+' '+code.slice(3)+' ')
    await g.getByText('Join',{exact:true}).click()
+   await g.waitForFunction(()=>room?.started||(!socket&&!!connection))
+   if(!await g.evaluate(()=>room?.started))throw Error(await g.evaluate(()=>connection.replace(/\d+/g,"#")))
    for(const p of [h,g]){
-    await p.waitForFunction(()=>room?.started)
+    await p.waitForFunction(()=>room?.started||(!socket&&!!connection))
+    if(!await p.evaluate(()=>room?.started))throw Error(await p.evaluate(()=>connection.replace(/\d+/g,"#")))
     assert.equal(await p.evaluate(()=>calls.filter(x=>x.op==='play').at(-1).value),id)
    }
    await g.evaluate(()=>sample(0,false))
