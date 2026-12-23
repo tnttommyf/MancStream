@@ -150,7 +150,7 @@ function searchNow(q){
   if(!out.dataset.actions)out.dataset.actions=String(actions.length)
   actions.length=Number(out.dataset.actions)
   const rows=q?rankedSearch(items,q,page==='Home'?'':param):[]
-  out.innerHTML=q?Object.entries(kinds()).sort(([a],[b])=>Number(rows[0]?.kind===b)-Number(rows[0]?.kind===a)).map(([k,label])=>shelf(label,rows.filter(x=>x.kind===k),false,false,k==='live')).join('')||(lib.error||lib.warning||lib.loading?importStatus():t('No entries','Keine Einträge')):''
+  out.innerHTML=q?Object.entries(kinds()).sort(([a],[b])=>Number(rows[0]?.kind===b)-Number(rows[0]?.kind===a)).map(([k,label])=>shelf(label,rows.filter(x=>x.kind===k),false,false,true)).join('')||(lib.error||lib.warning||lib.loading?importStatus():t('No entries','Keine Einträge')):''
   observeCovers()
   return true
 }

@@ -107,7 +107,7 @@ function preview(xs,n){
 function liveList(xs){
   const searching=!!searchKey(filter)
   const found=searching?rankedSearch(items,filter,'live'):xs
-  return '<h2>'+esc(param.title)+'</h2><input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+
+  return '<h2>'+esc(param.title)+(searching||param.searchResults?' ('+found.length+')':'')+'</h2><input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+
     [1,2,4].filter(n=>found.length>=n&&(!book.max||book.max>=n)).map(n=>button('▣ × '+n,()=>preview(found,n))).join('')+
     (searching?found:found.slice(0,limit)).map(x=>'<section>'+button('<div class="logo">'+image(x)+'</div>'+esc(x.name),()=>preview([x],1),'wide')+
     button('▶',()=>play(x))+button(fav(x)?'★':'☆',()=>{patch(x,{fav:!fav(x)});save();draw()} )+'</section>'+epg(x)).join('')+

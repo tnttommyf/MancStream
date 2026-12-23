@@ -169,9 +169,9 @@ function tile(x,resume=false){
 function grid(xs){
   return '<div class="grid">'+xs.slice(0,limit).map(x=>tile(x,page==='list'&&param.resume)).join('')+'</div>'+(xs.length>limit?button(t('More','Mehr'),()=>{limit+=60;draw()},'wide'):'')+(!xs.length?'<p>'+t('No entries','Keine Einträge')+'</p>':'')
 }
-function shelf(title,xs,category=false,resume=false,liveResults=false){
+function shelf(title,xs,category=false,resume=false,searchResults=false){
   if(!xs.length)return ''
-  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>category&&xs[0].kind==='live'?play(xs[0]):go('list',{title,resume,grouped:!!xs[0].badge,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+(liveResults?xs:xs.slice(0,16)).map(x=>tile(x,resume)).join('')+'</div>'
+  return '<div class="line"><h2>'+esc(title)+(searchResults?' ('+xs.length+')':'')+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>category&&xs[0].kind==='live'?play(xs[0]):go('list',{title,resume,searchResults,grouped:!searchResults&&!!xs[0].badge,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+(searchResults&&xs[0].kind==='live'?xs:xs.slice(0,16)).map(x=>tile(x,resume)).join('')+'</div>'
 }
 function picker(){
   return '<div class="line">'+(lib.sources.length?'<select id="playlist">'+lib.sources.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===lib.selected?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>'+button('↻',()=>send('update',lib.selected)):button(t('Add playlist','Playlist hinzufügen'),()=>go('settings',0),'wide metal'))+button('＋',()=>go('settings',0))+'</div>'
@@ -193,8 +193,10 @@ function home(){
     (state.personal===false?'':shelf(t('Recommended for You','Für dich empfohlen'),homePicks(m,s)))+
     favourites()+'</div>'
 }
-function search(xs){
-  return '<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(filter?rankedSearch(xs,filter):xs)
+function search(xs,title=''){
+  const results=filter?rankedSearch(xs,filter):xs
+  const heading=title?'<h1>'+esc(title)+(param.searchResults?' ('+results.length+')':'')+'</h1>':''
+  return heading+'<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(results)
 }
 function catalogue(){
   return searchBox()+'<div id="browse">'+catalogueRows()+'</div>'
@@ -291,7 +293,7 @@ function content(){
     case 'list':{
       const xs=param.resume?continueRows(historyOf(items)):param.grouped?episodeGroups(items.filter(x=>x.kind==='series')):param.ids.map(id=>itemMap.get(id)).filter(x=>x&&(!param.resume||canResume(x)))
       if(xs.length&&xs.every(x=>x.kind==='live'))return liveList(xs)
-      return '<h1>'+esc(param.title)+'</h1>'+search(xs)
+      return search(xs,param.title)
     }
     case 'detail':return detail()
     case 'watch':return '<h1>'+tabs()[1]+'</h1>'+grid(items.filter(x=>fav(x)&&x.kind!=='live'))+favourites()
