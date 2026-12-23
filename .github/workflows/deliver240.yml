@@ -1,0 +1,25 @@
+name: Blitz content verification
+on:
+  push:
+    branches: [delivery/docker240]
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eu
+          docker build -t content240 .
+          export MANC_ADMIN_TOKEN=$(openssl rand -hex 32)
+          export PORT=18080
+          start(){
+            docker run -d -e MANC_ADMIN_TOKEN -e PORT -p 127.0.0.1:18080:18080 -v archive:/data --name blitz content240
+            curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:18080/health || { docker logs blitz; exit 1; }
+          }
+          start
+          python3 Server/updates/test_service.py
+          docker rm -f blitz
+          start
+          curl -fsS -H "Authorization: Bearer $MANC_ADMIN_TOKEN" http://127.0.0.1:18080/admin/state | python3 -c "import json,sys; assert len(json.load(sys.stdin)['items'])==12"
