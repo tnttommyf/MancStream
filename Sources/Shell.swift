@@ -26,6 +26,13 @@ struct Shell: View {
     @State private var playerTitle=""
     @State private var favouriteIDs:[String]=[]
     @State private var playerStations:[Channel]=[]
+    @State private var autoPlay=true
+    @State private var nextFull=false
+    @State private var nextDeadline:Date?
+    @State private var pendingEpisode:String?
+    @State private var uiAccent=playerAccent
+    @State private var programmeCache=ProgrammeCache()
+    @State private var languages=TrackPreferences()
     @State private var hasNext = false
     @State private var resume = 0.0
     @State private var german = false
@@ -99,6 +106,15 @@ struct Shell: View {
             case "play":
                 detent = .large
                 previews = []
+                autoPlay=command["autoPlay"] as? Bool ?? true
+                if let hex=command["uiAccent"] as? String,let n=Int(hex.trimmingCharacters(in:CharacterSet(charactersIn:"#")),radix:16) {
+                    uiAccent=Color(red:Double(n>>16)/255,green:Double((n>>8)&255)/255,blue:Double(n&255)/255)
+                }
+                if pendingEpisode == nil {nextFull=false;languages=TrackPreferences()}
+                else {
+                    pendingEpisode=nil
+                    if let until=nextDeadline,until<=Date(){return}
+                }
                 hasNext = command["next"] as? Bool ?? false
                 resume = command["position"] as? Double ?? 0
                 german = command["de"] as? Bool ?? false
@@ -151,7 +167,13 @@ struct Shell: View {
             let until=(note.object as? Date)?.timeIntervalSince1970 ?? 0
             web.evaluateJavaScript("window.sleepChange(\(until*1000))",completionHandler:nil)
         }
-        .fullScreenCover(item:$playing,onDismiss:{ web.evaluateJavaScript("window.playbackClosed()",completionHandler:nil) }) { item in
+        .fullScreenCover(item:$playing,onDismiss:{
+            web.evaluateJavaScript("window.playbackClosed()",completionHandler:nil)
+            if let id=pendingEpisode {
+                if let until=nextDeadline,until<=Date(){pendingEpisode=nil;return}
+                web.callAsyncJavaScript("window.nextEpisode(id)",arguments:["id":id],in:nil,in:.page,completionHandler:nil)
+            }
+        }) { item in
             PlayerScreen(channel:item,stations:playerStations,resolve:{ channel in
                 guard let source=store.selected,source.kind == .provider else {return nil}
                 let client=try? Xtream(source)
@@ -167,10 +189,18 @@ struct Shell: View {
             },title:playerTitle,tuned:{ id in
                 let result = try? await web.invoke("return window.tuned(id)",arguments:["id":id])
                 return result as? String ?? ""
-            },resume:resume,german:german,hasNext:hasNext,swipe:{ delta in
-                DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
-                    web.callAsyncJavaScript(delta == 0 ? "window.nextEpisode(id)" : "window.swipe(id,delta)",arguments:["id":item.id,"delta":delta],in:nil,in:.page,completionHandler:nil)
+            },resume:resume,german:german,hasNext:hasNext,autoPlay:autoPlay,initialFull:nextFull,accent:uiAccent,languages:languages,
+            guide:{ station in
+                await programmeCache.load(station,source:store.selected){
+                    let data=try? await web.invoke("return window.liveGuide(id)",arguments:["id":station.id])
+                    return (data as? [Xtream.Row] ?? []).compactMap{LiveProgramme($0,xml:true)}
                 }
+            },mark:{ id,flag in
+                web.callAsyncJavaScript("window.liveFavourite(id,flag)",arguments:["id":id,"flag":flag],in:nil,in:.page,completionHandler:nil)
+            },advance:{ full in
+                nextFull=full
+                nextDeadline=SleepClock.shared.deadline
+                pendingEpisode=item.id
             },sample:{ p,running in
                 web.callAsyncJavaScript("window.sample(p,running)",arguments:["p":p,"running":running],in:nil,in:.page,completionHandler:nil)
             }) { currentID,position,duration,ended in

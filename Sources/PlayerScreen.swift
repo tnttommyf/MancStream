@@ -91,7 +91,7 @@ struct PlayerScreen: View {
     let displayName:String
     @ObservedObject private var clock=SleepClock.shared
     let resolve:(Channel) async -> URL?
-    let favourites:[String]
+    @State private var favourites:[String]
     let measure:(String,Double)->Void
     @State private var query=""
     @State private var group=""
@@ -136,20 +136,36 @@ struct PlayerScreen: View {
     let resume: Double
     let german: Bool
     let hasNext: Bool
-    let swipe: (Int) -> Void
+    let autoPlay:Bool
+    let accent:Color
+    let languages:TrackPreferences
+    let guide:(Channel) async -> [LiveProgramme]
+    let mark:(String,Bool)->Void
+    let advance:(Bool)->Void
+    @State private var cancelled=false
+    @State private var leaving=false
+    @State private var nextSeconds:Int?
+    @State private var tracksOpen=false
+    @StateObject private var captions=SubtitleModel()
     let sample: (Double,Bool) -> Void
     let report: (String,Double,Double,Bool) -> Void
-    init(channel:Channel,stations:[Channel]=[],resolve:@escaping(Channel)async->URL?={_ in nil},favourites:[String]=[],measure:@escaping(String,Double)->Void={_,_ in},title:String="",tuned:@escaping(String)async->String={_ in ""},resume:Double = 0,german:Bool = true,hasNext:Bool = false,swipe:@escaping(Int)->Void = {_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(String,Double,Double,Bool)->Void = {_,_,_,_ in}) {
+    init(channel:Channel,stations:[Channel]=[],resolve:@escaping(Channel)async->URL?={_ in nil},favourites:[String]=[],measure:@escaping(String,Double)->Void={_,_ in},title:String="",tuned:@escaping(String)async->String={_ in ""},resume:Double = 0,german:Bool = true,hasNext:Bool = false,autoPlay:Bool=true,initialFull:Bool=false,accent:Color=playerAccent,languages:TrackPreferences=TrackPreferences(),guide:@escaping(Channel) async -> [LiveProgramme]={_ in []},mark:@escaping(String,Bool)->Void={_,_ in},advance:@escaping(Bool)->Void={_ in},sample:@escaping(Double,Bool)->Void = {_,_ in},report:@escaping(String,Double,Double,Bool)->Void = {_,_,_,_ in}) {
         self.resume = resume
         self.german = german
         self.hasNext = hasNext
-        self.swipe = swipe
+        self.autoPlay=autoPlay
+        self.accent=accent
+        self.languages=languages
+        self.guide=guide
+        self.mark=mark
+        self.advance=advance
+        _expanded=State(initialValue:initialFull)
         self.sample = sample
         self.report = report
         _channel=State(initialValue:channel)
         self.stations=stations
         self.resolve=resolve
-        self.favourites=favourites
+        _favourites=State(initialValue:favourites)
         self.measure=measure
         _group=State(initialValue:channel.group)
         _onlyStars=State(initialValue:favourites.contains(channel.id))
@@ -204,6 +220,58 @@ struct PlayerScreen: View {
             notice=false
         }
     }
+    private func finishEpisode(manual:Bool=false){
+        clock.check()
+        guard !leaving,!session.expired else{return}
+        leaving=true
+        if manual {savePosition()} else {session.flush(false);report(channel.id,0,0,true)}
+        if hasNext && channel.category == .series && (manual || (autoPlay && !cancelled)){
+            advance(expanded)
+        }
+        session.close()
+        dismiss()
+    }
+    private var nextButton:some View {
+        Button {finishEpisode(manual:true)} label:{
+            Image(systemName:"forward.end.fill").font(.system(size:24,weight:.bold))
+                .frame(width:48,height:48).contentShape(Rectangle())
+        }.accessibilityLabel(tr("Next episode","Nächste Folge"))
+    }
+    @ViewBuilder private var extras:some View {
+        if channel.category != .live && !locked {
+            if let engine=session.decoder {
+                EmbeddedCaptions(model:captions,engine:engine).allowsHitTesting(false)
+            }
+            if !expanded || showing {
+                HStack(spacing:6){
+                    if expanded && hasNext && channel.category == .series {
+                        Button("−10s"){seek(-10)}
+                        Button("+10s"){seek(10)}
+                        nextButton
+                    }
+                    Button{tracksOpen=true} label:{
+                        Image(systemName:"ellipsis.circle.fill").font(.title2).frame(width:44,height:44)
+                    }.accessibilityLabel(tr("Audio and subtitles","Ton und Untertitel"))
+                }.padding(.horizontal,6).background(.black.opacity(0.65),in:Capsule())
+                .padding(.bottom,64).padding(.trailing,10)
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
+            }
+            if let seconds=nextSeconds,!cancelled,!session.expired {
+                HStack {
+                    Button{finishEpisode(manual:true)} label:{
+                        VStack{
+                            Text(tr("Next episode in ","Nächste Folge in ")+String(seconds)+tr(" seconds"," Sekunden")).font(.subheadline.bold()).monospacedDigit()
+                            ProgressView(value:Double(10-seconds),total:10).tint(accent)
+                        }.frame(maxWidth:246)
+                    }
+                    Button{cancelled=true;nextSeconds=nil}label:{Image(systemName:"xmark.circle.fill").frame(width:44,height:44)}
+                        .accessibilityLabel(tr("Cancel","Abbrechen"))
+                }.padding(9).background(.black.opacity(0.9),in:RoundedRectangle(cornerRadius:16))
+                .overlay(RoundedRectangle(cornerRadius:16).stroke(accent)).foregroundStyle(accent)
+                .padding(.horizontal,8).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+            }
+        }
+    }
     private var video: some View {
         PlaybackViewport(expanded:expanded) {
             if let engine=session.decoder {
@@ -219,7 +287,7 @@ struct PlayerScreen: View {
             }
             .allowsHitTesting(!locked)
             .simultaneousGesture(SpatialTapGesture(count:2).onEnded { event in
-                if !locked { seek(event.location.x < UIScreen.main.bounds.width/2 ? -10 : 10) }
+                if !locked { expanded.toggle();drawer=false;reveal() }
             })
             .simultaneousGesture(DragGesture(minimumDistance:25).onEnded { event in
                 guard !locked else { return }
@@ -249,9 +317,7 @@ struct PlayerScreen: View {
                     Button { step(1) } label:{ Image(systemName:"forward.end.fill").frame(width:44,height:44) }.accessibilityLabel(tr("Next channel","Nächster Sender"))
                 }
                 if hasNext && channel.category == .series {
-                    Button { savePosition(); session.close(); dismiss(); swipe(0) } label: {
-                        Image(systemName:"forward.end.fill").frame(width:30,height:36)
-                    }.accessibilityLabel(tr("Next episode","Nächste Folge"))
+                    nextButton
                 }
                 Spacer()
                 Button { expanded=true;reveal() } label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}
@@ -295,7 +361,7 @@ struct PlayerScreen: View {
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
             if let date=clock.deadline {
-                Text(date,style:.timer).font(.caption.monospacedDigit()).padding(6).background(.black.opacity(0.6))
+                TimelineView(.periodic(from:Date(),by:1)){tick in Text(SleepCountdown.label(until:date,now:tick.date))}.font(.caption.monospacedDigit()).padding(6).background(.black.opacity(0.6))
                     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading).allowsHitTesting(false)
             }
         }
@@ -315,6 +381,13 @@ struct PlayerScreen: View {
             }
             video.frame(maxWidth:.infinity,maxHeight:expanded || stations.isEmpty ? .infinity : UIScreen.main.bounds.height*0.34)
                 .overlay {overlay}
+                .overlay {extras}
+                .sheet(isPresented:$tracksOpen){
+                    TrackPicker(session:session,model:captions,preferences:languages,german:german)
+                }
+                .task(id:ready){
+                    if ready && channel.category == .series {await languages.restore(session,captions)}
+                }
             if !expanded {
             tools
             if session.expired {
@@ -361,9 +434,20 @@ struct PlayerScreen: View {
                             Button(name){group=name;onlyStars=false}
                         }
                     } label:{Image(systemName:"line.3.horizontal.decrease.circle")}
-                    Button {onlyStars.toggle()} label:{Image(systemName:onlyStars ? "star.fill":"star")}
+
                 }
-                ScrollView { StationList(stations:visible,current:channel.id,choose:switchTo) }.disabled(locked)
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:4){
+                        ForEach(visible){station in
+                            ProgrammeRow(station:station,current:station.id==channel.id,german:german,
+                                favourite:favourites.contains(station.id),tint:accent,load:guide,toggle:{
+                                    let flag = !favourites.contains(station.id)
+                                    if flag {favourites.append(station.id)} else {favourites.removeAll{$0==station.id}}
+                                    mark(station.id,flag)
+                                },choose:{switchTo(station)})
+                        }
+                    }
+                }.disabled(locked)
             }
             Spacer(minLength:0)
             }
@@ -388,6 +472,7 @@ struct PlayerScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime)) { note in
             if let item = note.object as? AVPlayerItem, item === session.player.currentItem {
                 if channel.category == .live { interrupted=true;return }
+                if channel.category == .series {finishEpisode();return}
                 clock.check(); if session.expired { return }; session.flush(false)
                 session.close()
                 report(channel.id,0,0,true)
@@ -414,6 +499,10 @@ struct PlayerScreen: View {
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) { _ in
             let p = session.position
             if ready && p.isFinite && !session.expired { sample(p,session.running) }
+            if channel.category == .series && hasNext && autoPlay && !cancelled && !leaving && ready && !session.expired {
+                let left=session.duration-p
+                nextSeconds=left.isFinite && session.duration>0 && left<=10 && left>=0 ? Int(ceil(left)):nil
+            }
         }
         .task { await monitor() }
     }
@@ -424,6 +513,7 @@ struct PlayerScreen: View {
                     ready=engine.isReadyToPlay
                     buffering=engine.loadState != .playable
                     if engine.playbackState == .finished {
+                        if channel.category == .series {finishEpisode();return}
                         session.close(); report(channel.id,0,0,true);dismiss();return
                     }
                     if session.transition || session.running || engine.playbackState == .paused {decoderStart=Date()}

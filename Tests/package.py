@@ -45,6 +45,9 @@ def verify(file):
             expected=path.read_bytes()
             if ios and path.name in ('design.js','style.css'):
                 expected+=(Path('iOSMetallic')/path.name).read_bytes()
+            if ios and path.name in ('design.js','app.js','style.css'):
+                import runpy
+                expected=runpy.run_path('Scripts/ios239.py')['render'](path.name,expected)
             if package.read(assets+path.relative_to('Web').as_posix()) != expected:
                 raise ValueError(f'Packaged content differs from {path}')
         if ios:

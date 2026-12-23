@@ -345,3 +345,33 @@ final class Xtream {
         return result
     }
 }
+
+// Read-only programme guide. No stream URL or catalogue mutation.
+struct LiveProgramme: Identifiable {
+    let title:String
+    let start:Date
+    let end:Date
+    var id:Date { start }
+    init?(_ row:Xtream.Row,xml:Bool=false) {
+        let scale=xml ? 1000.0:1.0
+        guard let a=Double(Xtream.text(row[xml ? "start":"start_timestamp"])),
+              let b=Double(Xtream.text(row[xml ? "end":"stop_timestamp"])),
+              a.isFinite,b.isFinite,b>a else{return nil}
+        let raw=Xtream.text(row["title"])
+        guard !raw.isEmpty else{return nil}
+        title=(!xml ? Data(base64Encoded:raw).flatMap{String(data:$0,encoding:.utf8)} : nil) ?? raw
+        start=Date(timeIntervalSince1970:a/scale)
+        end=Date(timeIntervalSince1970:b/scale)
+    }
+}
+extension Xtream {
+    func liveGuide(_ station:Channel) async throws -> [LiveProgramme] {
+        let prefix="xc-live-"
+        guard station.category == .live,station.id.hasPrefix(prefix) else{return []}
+        let id=String(station.id.dropFirst(prefix.count))
+        guard Self.valid(id) else{return []}
+        let data=try await request("get_short_epg&stream_id="+id+"&limit=100")
+        let json=try JSONSerialization.jsonObject(with:data) as? Row
+        return (json?["epg_listings"] as? [Row] ?? []).compactMap{LiveProgramme($0)}.sorted{$0.start<$1.start}
+    }
+}
