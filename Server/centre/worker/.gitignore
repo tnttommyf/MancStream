@@ -1,5 +1,0 @@
-.wrangler/
-.dev.vars*
-.env*
-dist/
-artwork/
