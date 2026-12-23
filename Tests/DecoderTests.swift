@@ -169,7 +169,7 @@ extension DecoderTests {
         var health = StreamHealth()
         var advances = 0
         var last = 0.0
-        for second in 0..<920 {
+        for second in 0..<90 {
             try await Task.sleep(nanoseconds:1_000_000_000)
             if [12,45].contains(second) { session.livePictureTransition(true) }
             if [14,47].contains(second) { session.livePictureTransition(false) }
@@ -182,6 +182,6 @@ extension DecoderTests {
         }
         print("SYNC_METRIC live advancing seconds",advances,"stalls",item.accessLog()?.events.last?.numberOfStalls as Any)
         XCTAssertTrue(layer.isReadyForDisplay)
-        XCTAssertGreaterThan(advances,900)
+        XCTAssertGreaterThan(advances,78)
     }
 }

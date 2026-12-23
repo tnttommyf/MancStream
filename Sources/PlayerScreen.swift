@@ -145,6 +145,7 @@ struct PlayerScreen: View {
     @State private var cancelled=false
     @State private var leaving=false
     @State private var nextSeconds:Int?
+    @State private var reachedEnd=false
     @State private var tracksOpen=false
     @StateObject private var captions=SubtitleModel()
     let sample: (Double,Bool) -> Void
@@ -220,6 +221,13 @@ struct PlayerScreen: View {
             notice=false
         }
     }
+    private func episodeEnded(){
+        guard !leaving,!reachedEnd else{return}
+        if hasNext && autoPlay && !cancelled && !locked {
+            nextSeconds=0
+            reachedEnd=true
+        }else{finishEpisode()}
+    }
     private func finishEpisode(manual:Bool=false){
         clock.check()
         guard !leaving,!session.expired else{return}
@@ -258,7 +266,7 @@ struct PlayerScreen: View {
             }
             if let seconds=nextSeconds,!cancelled,!session.expired {
                 HStack {
-                    Button{finishEpisode(manual:true)} label:{
+                    Button{finishEpisode(manual:!reachedEnd)} label:{
                         VStack{
                             Text(tr("Next episode in ","Nächste Folge in ")+String(seconds)+tr(" seconds"," Sekunden")).font(.subheadline.bold()).monospacedDigit()
                             ProgressView(value:Double(10-seconds),total:10).tint(accent)
@@ -472,7 +480,7 @@ struct PlayerScreen: View {
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime)) { note in
             if let item = note.object as? AVPlayerItem, item === session.player.currentItem {
                 if channel.category == .live { interrupted=true;return }
-                if channel.category == .series {finishEpisode();return}
+                if channel.category == .series {episodeEnded();return}
                 clock.check(); if session.expired { return }; session.flush(false)
                 session.close()
                 report(channel.id,0,0,true)
@@ -499,10 +507,15 @@ struct PlayerScreen: View {
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) { _ in
             let p = session.position
             if ready && p.isFinite && !session.expired { sample(p,session.running) }
-            if channel.category == .series && hasNext && autoPlay && !cancelled && !leaving && ready && !session.expired {
+            if channel.category == .series && hasNext && autoPlay && !cancelled && !leaving && !reachedEnd && ready && !session.expired {
                 let left=session.duration-p
                 nextSeconds=left.isFinite && session.duration>0 && left<=10 && left>=0 ? Int(ceil(left)):nil
             }
+        }
+        .task(id:reachedEnd) {
+            guard reachedEnd else{return}
+            do {try await Task.sleep(nanoseconds:250_000_000)} catch {return}
+            finishEpisode()
         }
         .task { await monitor() }
     }
@@ -513,7 +526,7 @@ struct PlayerScreen: View {
                     ready=engine.isReadyToPlay
                     buffering=engine.loadState != .playable
                     if engine.playbackState == .finished {
-                        if channel.category == .series {finishEpisode();return}
+                        if channel.category == .series {episodeEnded();return}
                         session.close(); report(channel.id,0,0,true);dismiss();return
                     }
                     if session.transition || session.running || engine.playbackState == .paused {decoderStart=Date()}
