@@ -28,6 +28,7 @@ async function show(){
  $('status').textContent=state.library?'Katalogabgleich eingerichtet.':'Für die Buchzählung MANC_LIBRARY_READ konfigurieren.'
  $('devices').replaceChildren();$('items').replaceChildren()
  for(const id of state.devices)row('devices',id,'Zugriff entziehen',()=>api('device',{id,enable:false}))
+ for(const id of state.classicIDs||[])if(!state.items.some(d=>d.id===id))row('items',id+' · integriert')
  for(const d of state.items)row('items',d.name+' · '+d.id+' · v'+d.version,d.slot>=27?'Zurückziehen':'',()=>api('hide',{id:d.id}))
 }
 $('login').onsubmit=run(()=>{token=$('token').value;$('token').value=''})
