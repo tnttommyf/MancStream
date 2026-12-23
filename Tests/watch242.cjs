@@ -2,16 +2,17 @@ const {chromium}=require('playwright')
 const assert=require('node:assert/strict')
 const {readFileSync}=require('node:fs')
 const script=readFileSync('iOSWatch/WatchTogether.js','utf8')
-const {Miniflare}=require('../Server/centre/worker/node_modules/miniflare')
+const online=process.env.WATCH_ONLINE==='1'
 ;(async()=>{
  const b=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',args:['--no-sandbox']})
  const errors=[]
- const mf=new Miniflare({modules:true,script:readFileSync('Server/centre/worker/dist/standalone/index.js','utf8'),compatibilityDate:'2025-09-01',durableObjects:{WATCH:{className:'WatchRoom',useSQLite:true}},ratelimits:{WATCH_LIMIT:{namespace_id:'237',simple:{limit:12,period:60}}}})
+ const mf=online?null:new (require('../Server/centre/worker/node_modules/miniflare').Miniflare)({modules:true,script:readFileSync('Server/centre/worker/dist/standalone/index.js','utf8'),compatibilityDate:'2025-09-01',durableObjects:{WATCH:{className:'WatchRoom',useSQLite:true}},ratelimits:{WATCH_LIMIT:{namespace_id:'237',simple:{limit:12,period:60}}}})
  try{
  async function client(apple,saved=''){
   const p=await b.newPage()
   p.setDefaultTimeout(9000)
   p.on('pageerror',e=>errors.push(e.message))
+  p.on('websocket',s=>s.on('socketerror',()=>errors.push('WebSocket failure')))
   await p.addInitScript(({apple,saved})=>{
    window.calls=[]
    window.saved=saved
@@ -24,7 +25,7 @@ const {Miniflare}=require('../Server/centre/worker/node_modules/miniflare')
    else window.Native={post(s){postMessage(JSON.parse(s))}}
   },{apple,saved})
   await p.route('http://localhost/**',r=>r.fulfill({path:(process.env.WATCH_WEB||'Web')+'/'+decodeURIComponent(new URL(r.request().url()).pathname.slice(1))}))
-  await p.routeWebSocket('**/watch/*',ws=>{
+  if(!online)await p.routeWebSocket('**/watch/*',ws=>{
    const channel=mf.dispatchFetch('https://localhost'+new URL(ws.url()).pathname,{headers:{Upgrade:'websocket'}}).then(res=>{
     const w=res.webSocket;w.accept()
     w.addEventListener('message',e=>ws.send(e.data))
@@ -90,5 +91,5 @@ const {Miniflare}=require('../Server/centre/worker/node_modules/miniflare')
   await h.close();await g.close()
  }
  assert.deepEqual(errors,[])
- }finally{await b.close();await mf.dispose()}
+ }finally{await b.close();await mf?.dispose()}
 })()

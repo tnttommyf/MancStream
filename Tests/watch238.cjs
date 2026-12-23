@@ -21,10 +21,11 @@ const script=require('fs').readFileSync('iOSWatch/WatchTogether.js','utf8')
   },{apple,saved})
   await p.route('http://localhost/**',r=>r.fulfill({path:'Web/'+new URL(r.request().url()).pathname.slice(1)}))
   await p.goto('http://localhost/index.html')
-  if(apple)await p.evaluate(script)
+  await p.evaluate(script)
+  if(!apple)await p.evaluate(()=>restoreWatch(''))
   await p.evaluate(apple=>{
    boot('{}')
-   const movie=(id,name,meta={})=>({id,name,kind:'movies',group:'Films',meta})
+   const movie=(id,name,meta={})=>({id,name,kind:'movies',group:'DE Films',meta})
    library({sources:[{id:'p',name:'Test'}],selected:'p',items:[
     movie('other','Eden II (2024)'),movie('sbs','Eden (2024) 3D Half-SBS'),movie('older','Eden (1998)'),
     movie(apple?'a':'b','Eden (2024)',{original_title:'Garden'}),
@@ -69,6 +70,6 @@ const script=require('fs').readFileSync('iOSWatch/WatchTogether.js','utf8')
  await g.waitForFunction(()=>calls.some(c=>c.op==='seek'&&c.seconds>=30))
  await h.evaluate(()=>disconnect())
  assert.deepEqual(errors,[])
- console.log('Search, 2D choice, countdown, cold restart, legacy guest while offline, resume passed')
+ console.log('Search, 2D choice, countdown, cold restart, Android guest while offline, resume passed')
  }finally{await b.close()}
 })()
