@@ -169,9 +169,9 @@ function tile(x,resume=false){
 function grid(xs){
   return '<div class="grid">'+xs.slice(0,limit).map(x=>tile(x,page==='list'&&param.resume)).join('')+'</div>'+(xs.length>limit?button(t('More','Mehr'),()=>{limit+=60;draw()},'wide'):'')+(!xs.length?'<p>'+t('No entries','Keine Einträge')+'</p>':'')
 }
-function shelf(title,xs,category=false,resume=false){
+function shelf(title,xs,category=false,resume=false,liveResults=false){
   if(!xs.length)return ''
-  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>category&&xs[0].kind==='live'?play(xs[0]):go('list',{title,resume,grouped:!!xs[0].badge,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+xs.slice(0,16).map(x=>tile(x,resume)).join('')+'</div>'
+  return '<div class="line"><h2>'+esc(title)+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>category&&xs[0].kind==='live'?play(xs[0]):go('list',{title,resume,grouped:!!xs[0].badge,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+(liveResults?xs:xs.slice(0,16)).map(x=>tile(x,resume)).join('')+'</div>'
 }
 function picker(){
   return '<div class="line">'+(lib.sources.length?'<select id="playlist">'+lib.sources.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===lib.selected?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>'+button('↻',()=>send('update',lib.selected)):button(t('Add playlist','Playlist hinzufügen'),()=>go('settings',0),'wide metal'))+button('＋',()=>go('settings',0))+'</div>'

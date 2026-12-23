@@ -112,11 +112,16 @@ struct PlayerScreen: View {
     @State private var health=StreamHealth()
     @State private var fallbackAttempted=false
     @State private var triedAlternate=false
+    private static func stationKey(_ name:String)->String {
+        let folded=name.folding(options:[.caseInsensitive,.diacriticInsensitive,.widthInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+        return folded.components(separatedBy:CharacterSet.alphanumerics.inverted).joined()
+    }
     private var visible:[Channel] {
-        if !onlyStars && group.isEmpty && query.isEmpty { return stations }
+        let term=Self.stationKey(query)
+        if !term.isEmpty {return stations.filter {Self.stationKey($0.name).contains(term)}}
+        if !onlyStars && group.isEmpty { return stations }
         let rank=Dictionary(uniqueKeysWithValues:favourites.enumerated().map{($1,$0)})
-        let rows=stations.filter { (onlyStars ? rank[$0.id] != nil : group.isEmpty || $0.group==group) &&
-            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
+        let rows=stations.filter { onlyStars ? rank[$0.id] != nil : group.isEmpty || $0.group==group }
         return onlyStars ? rows.sorted{rank[$0.id]! < rank[$1.id]!} : rows
     }
     @State private var programme=""

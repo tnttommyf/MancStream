@@ -1245,6 +1245,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private LinearLayout loadingBox;
     private TextView loadingText;
     private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
+    static String stationKey(String name){
+        return java.text.Normalizer.normalize(name,java.text.Normalizer.Form.NFKD)
+            .toLowerCase(Locale.ROOT).replace("ß","ss").replaceAll("[^\\p{L}\\p{N}]","");
+    }
     private void prepareStations(String id){
         stations.clear();
         stationIndex=0;
@@ -1467,9 +1471,14 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             }
         });
         Runnable filter=()->{
-            String term=search.getText().toString().toLowerCase(Locale.ROOT);
+            String term=stationKey(search.getText().toString());
             displayed.clear();
-            for(JSONObject row:stations)if(row.optString("name").toLowerCase(Locale.ROOT).contains(term))displayed.add(row);
+            if(term.isEmpty())displayed.addAll(stations);
+            else for(int i=0;i<items.length();i++){
+                JSONObject row=items.optJSONObject(i);
+                if(row!=null&&"live".equals(row.optString("kind"))&&stationKey(row.optString("name")).contains(term))
+                    displayed.add(row);
+            }
             ((BaseAdapter)stationPanel.getAdapter()).notifyDataSetChanged();
         };
         search.addTextChangedListener(new android.text.TextWatcher(){
@@ -1505,7 +1514,14 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             }).setNegativeButton(de?"Abbrechen":"Cancel",null).show();
             return true;
         });
-        stationPanel.setOnItemClickListener((parent,cell,i,key)->{tune(stations.indexOf(displayed.get(i)));stationPanel.invalidateViews();});
+        stationPanel.setOnItemClickListener((parent,cell,i,key)->{
+            JSONObject hit=displayed.get(i);
+            String id=hit.optString("id");
+            if(!stations.contains(hit)&&!locked&&player!=null&&streams.containsKey(id)&&byId.containsKey(id))
+                prepareStations(id);
+            tune(stations.indexOf(hit));
+            stationPanel.invalidateViews();
+        });
         video.addView(libraryPanel);
         announceStation();
     }

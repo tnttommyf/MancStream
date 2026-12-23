@@ -135,7 +135,8 @@ function rankedSearch(xs,q,kind){
     if(kind&&x.kind!==kind)continue
     const name=x.searchTitle
     const rank=name===needle?0:x.compact===compact?1:name.startsWith(needle)?2:
-      name.includes(needle)||x.compact.includes(compact)?3:x.search.includes(needle)?4:loose(x)?5:-1
+      name.includes(needle)||x.compact.includes(compact)||
+      (x.kind==='live'&&searchKey(x.name).replaceAll(' ','').includes(compact))?3:x.search.includes(needle)?4:loose(x)?5:-1
     if(rank>=0)buckets[rank].push(x)
   }
   return buckets.flat()
