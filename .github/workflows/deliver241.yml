@@ -1,0 +1,43 @@
+name: iOS 241
+on:
+  push:
+    branches: [delivery/ios241]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o /tmp/xcodegen.zip
+          echo "a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  /tmp/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q /tmp/xcodegen.zip -d /tmp/xgen
+          dirname "$(find /tmp/xgen -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
+      - run: xcodegen generate
+      - name: Validate playlist parser
+        run: |
+          swiftc Sources/Playlist.swift Sources/SleepCountdown.swift Tests/ParserSmoke.swift -o /tmp/parser-smoke
+          /tmp/parser-smoke
+      - name: Verify native Xtream import on port 8080
+        run: |
+          python3 Tests/xtream_server.py &
+          trap 'kill $!' EXIT
+          swiftc Sources/Source.swift Sources/Playlist.swift Sources/Xtream.swift Tests/XtreamSmoke.swift -o /tmp/xc-smoke
+          /tmp/xc-smoke
+      - name: Compile unsigned iPhone app
+        run: xcodebuild -project MancStream.xcodeproj -scheme MancStream -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MancStream.app Payload/
+          zip -qr MancStream-2.4.1.ipa Payload
+          unzip -t MancStream-2.4.1.ipa
+          python3 Tests/package.py MancStream-2.4.1.ipa
+          unzip -p MancStream-2.4.1.ipa Payload/MancStream.app/WatchTogether.js | cmp - iOSWatch/WatchTogether.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MancStream-IPA
+          path: |
+            MancStream-2.4.1.ipa
