@@ -71,7 +71,7 @@ struct StreamHealth {
         guard let raw=note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else{return}
         if raw==AVAudioSession.InterruptionType.began.rawValue {
             audioInterrupted=true
-            resumeAfterInterruption=running || player.rate>0 || since != nil || decoder?.isPlaying==true
+            resumeAfterInterruption=(live && (resumeAfterInterruption || player.timeControlStatus == .waitingToPlayAtSpecifiedRate)) || running || player.rate>0 || since != nil || decoder?.isPlaying==true
         }else{
             audioInterrupted=false;protectTransition()
             let flags=note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
@@ -151,8 +151,8 @@ struct StreamHealth {
         self.live=live
         self.url = url
         self.player = AVPlayer(url:url)
-        // Let AVKit manage the live video handoff to the system PiP layer.
-        player.audiovisualBackgroundPlaybackPolicy = live ? .automatic : .continuesIfPossible
+        // Keep live audio eligible for background playback even without PiP.
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.automaticallyWaitsToMinimizeStalling=true
         player.currentItem?.preferredForwardBufferDuration=live ? 0:2
     }

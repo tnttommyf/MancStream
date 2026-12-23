@@ -6,9 +6,6 @@ enum SleepCountdown {
     }
     static func label(until deadline:Date,now:Date) -> String {
         let seconds = remaining(until:deadline,now:now)
-        if seconds >= 3600 {
-            return String(format:"%d:%02d:%02d",seconds/3600,(seconds%3600)/60,seconds%60)
-        }
         return String(format:"%02d:%02d",seconds/60,seconds%60)
     }
 }

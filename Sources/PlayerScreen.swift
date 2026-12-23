@@ -458,6 +458,10 @@ struct PlayerScreen: View {
                     if channel.category == .live && interrupted && session.running && item.status == .readyToPlay {
                         interrupted=false
                     }
+                    if channel.category == .live, player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+                       session.position.isFinite, session.position > lastPosition {
+                        lastPosition=session.position; health=StreamHealth()
+                    }
                     let snapshot=health.update(now:ProcessInfo.processInfo.systemUptime,position:session.position,
                         playing:session.running,waitingForData:player.timeControlStatus == .waitingToPlayAtSpecifiedRate || item.status == .unknown)
                     if snapshot.stable && retries>0 {retries=0}
