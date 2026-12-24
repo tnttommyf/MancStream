@@ -1,0 +1,21 @@
+name: Temporary Live TV IPA
+on:
+  push:
+    branches: [delivery/draftLive245]
+jobs:
+  draft:
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Live-Diagnose
+          run-id: 51608895409
+          github-token: ${{ github.token }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum MancStream-Live-Diagnose.ipa
+          gh release create live-diagnose-245 MancStream-Live-Diagnose.ipa -R tnttommyf/MancStream --target 4032e9c5bc11715f8851ea2d683781551502cc9b --draft --title 'MancStream – Live-TV-Diagnose für iPhone' --notes 'Temporäre unsignierte IPA auf Basis von 2.4.5. Im Live-TV-Hochformat oben auf Diagnose bzw. Report tippen und den Textbericht sichern.'
