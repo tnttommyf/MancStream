@@ -50,6 +50,7 @@ struct Playlist {
     }
     // Classify M3U rows once at import. Group names can describe the programme, not the medium.
     private static let episode = try! NSRegularExpression(pattern: #"(?i)\b(?:s\d{1,3}\s*e\d{1,4}|\d{1,3}x\d{1,3})\b"#)
+    private static let cinemaStation = try! NSRegularExpression(pattern: #"(?i)^[a-z]{2,3}[^a-z0-9]+(?:cinema|kino|[a-z]+\s+select\s+(?:cinema|kino))\s*$"#)
     private static let broadcast = try! NSRegularExpression(pattern: #"(?i)\b(?:24\s*[/x-]\s*7|ppv|live[ -]*events?|sports?\s*(?:sender|events?)|film\s*sender|boxing\s*pass)\b"#)
     private static func kind(_ url:URL,_ group:String,_ name:String,_ meta:[String:String])->String {
         let path=url.path.lowercased()
@@ -67,6 +68,7 @@ struct Playlist {
         let g=group.lowercased()
         let label=group+" "+name
         let file=["mp4","mkv","avi","m4v","mov","webm","wmv","mpg"].contains(url.pathExtension.lowercased())
+        if !file && cinemaStation.firstMatch(in:group,range:NSRange(group.startIndex...,in:group)) != nil { return "live" }
         if !file && broadcast.firstMatch(in:label,range:NSRange(label.startIndex...,in:label)) != nil { return "live" }
         if episode.firstMatch(in:name,range:NSRange(name.startIndex...,in:name)) != nil { return "series" }
         if !file && (path.hasSuffix(".ts") || meta["tvg-id"]?.isEmpty == false) { return "live" }

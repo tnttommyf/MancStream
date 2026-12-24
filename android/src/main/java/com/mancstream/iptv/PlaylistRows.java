@@ -14,6 +14,7 @@ final class PlaylistRows {
         return !url.getHost().isEmpty()&&url.getUserInfo()==null&&
             ("https".equals(url.getProtocol())||("http".equals(url.getProtocol())&&MediaNetwork.plainMedia(source)));
     }
+    private static final Pattern CINEMA_STATION=Pattern.compile("(?i)^[a-z]{2,3}[^a-z0-9]+(?:cinema|kino|[a-z]+\\s+select\\s+(?:cinema|kino))\\s*$");
     private static final Pattern BROADCAST=Pattern.compile("(?iu)\\b(?:24\\s*[/x-]\\s*7|ppv|live[ -]*events?|sports?\\s*(?:sender|events?)|film\\s*sender|boxing\\s*pass)\\b");
     static String kind(URL url,String group,String title,JSONObject meta){
         String path=url.getPath().toLowerCase(Locale.ROOT);
@@ -29,7 +30,7 @@ final class PlaylistRows {
         }
         String tag=group.toLowerCase(Locale.ROOT);
         boolean file=path.matches(".*[.](mp4|mkv|avi|m4v|mov|webm|wmv|mpg)$");
-        if(!file&&BROADCAST.matcher(group+" "+title).find())return "live";
+        if(!file&&(CINEMA_STATION.matcher(group).matches()||BROADCAST.matcher(group+" "+title).find()))return "live";
         if(EPISODE.matcher(title).find())return "series";
         if(!file&&(path.endsWith(".ts")||!meta.optString("tvg-id").isEmpty()))return "live";
         if(tag.contains("serie")||tag.contains("shows"))return "series";
