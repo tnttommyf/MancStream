@@ -84,3 +84,22 @@ test('cover-only matching tolerates apostrophes, rejects incorrect years or ambi
  assert.equal(matchingArt([{...row,trackName:'A Ghost At Gilmore House II'}],'A Ghost At Gilmore House','',false),'')
  assert.ok(matchingArt([{...row,artistName:'A Ghost at Gilmore House'}],'A Ghost At Gilmore House','',true))
 })
+test('catalogue search keeps PPV variants and rejects near matches in unrelated fields',()=>{
+  const {rankedSearch}=require('../Web/library')
+  const rows=indexItems([
+    {id:'film',kind:'movies',name:'Das Streben nach Glück',group:'Filme für alle'},
+    {id:'a',kind:'live',name:'Tyson Fury vs Usyk HD',group:'PPV'},
+    {id:'b',kind:'live',name:'Tyson Fury vs Usyk FHD',group:'Sport'},
+    {id:'c',kind:'movies',name:'Fury',group:'Action'},
+    {id:'d',kind:'movies',name:'Kampf',group:'Boxen',meta:{original_title:'Fury vs Whyte'}},
+    {id:'e',kind:'series',name:'Furry Friends',group:'Kids'},
+    {id:'f',kind:'live',name:'True (UK) Crime',group:'Documentary'},
+    {id:'g',kind:'live',name:'True',group:'Crime'},
+    {id:'h',kind:'live',name:'Kampf',group:'Sport',meta:{cast:'Jury'}}
+  ])
+  const ids=(q,k)=>rankedSearch(rows,q,k).map(x=>x.id)
+  assert.deepEqual(ids('Fury'),['c','d','a','b'])
+  assert.deepEqual(ids('TRUE-CRIME'),['f'])
+  for(const kind of ['live','movies','series'])
+    assert.deepEqual(ids('FURY',kind),rankedSearch(rows,'Fury').filter(x=>x.kind===kind).map(x=>x.id))
+})

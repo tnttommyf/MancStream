@@ -8,7 +8,7 @@ struct Channel: Identifiable, Hashable, Codable {
     let logo: URL?
     var meta: [String:String] = [:]
     var alternate:URL? = nil
-    var id: String { meta["xcID"] ?? SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() }
+    var id: String { meta["xcID"] ?? meta["m3uID"] ?? SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() }
     var category: Category {
         switch meta["kind"] {
         case "live": return .live
@@ -48,6 +48,32 @@ struct Playlist {
               let host = url.host, !host.isEmpty else { return nil }
         return url
     }
+    // Classify M3U rows once at import. Group names can describe the programme, not the medium.
+    private static let episode = try! NSRegularExpression(pattern: #"(?i)\b(?:s\d{1,3}\s*e\d{1,4}|\d{1,3}x\d{1,3})\b"#)
+    private static let broadcast = try! NSRegularExpression(pattern: #"(?i)\b(?:24\s*[/x-]\s*7|ppv|live[ -]*events?|sports?\s*(?:sender|events?)|film\s*sender|boxing\s*pass)\b"#)
+    private static func kind(_ url:URL,_ group:String,_ name:String,_ meta:[String:String])->String {
+        let path=url.path.lowercased()
+        if path.contains("/live/") { return "live" }
+        if path.contains("/series/") { return "series" }
+        if path.contains("/movie/") { return "movies" }
+        for field in ["tvg-type","type"] {
+            switch meta[field]?.lowercased() ?? "" {
+            case "live","tv","channel","radio","event","ppv": return "live"
+            case "series","serie","episode","show": return "series"
+            case "movie","movies","film","vod": return "movies"
+            default: break
+            }
+        }
+        let g=group.lowercased()
+        let label=group+" "+name
+        let file=["mp4","mkv","avi","m4v","mov","webm","wmv","mpg"].contains(url.pathExtension.lowercased())
+        if !file && broadcast.firstMatch(in:label,range:NSRange(label.startIndex...,in:label)) != nil { return "live" }
+        if episode.firstMatch(in:name,range:NSRange(name.startIndex...,in:name)) != nil { return "series" }
+        if !file && (path.hasSuffix(".ts") || meta["tvg-id"]?.isEmpty == false) { return "live" }
+        if g.contains("serie") || g.contains("shows") { return "series" }
+        if file || ["film","movie","vod","cinema","kino"].contains(where:{g.contains($0)}) { return "movies" }
+        return "live"
+    }
     static func parse(_ text: String, base: URL? = nil) throws -> [Channel] {
         let clean = text.replacingOccurrences(of: "\u{FEFF}", with: "")
         guard clean.contains("#EXTM3U") || clean.contains("#EXTINF:") else { throw StreamError.invalidPlaylist }
@@ -58,27 +84,38 @@ struct Playlist {
         var result: [Channel] = [], name: String?, group = "Weitere Sender", logo: URL?
         var meta = [String:String]()
         var seen = Set<URL>()
+        var variants = Set<[String]>()
         for raw in clean.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.hasPrefix("#EXTINF:") {
+            if line.prefix(8).uppercased()=="#EXTINF:" {
                 var inQuote = false
                 var comma: String.Index?
                 for i in line.indices {
                     if line[i] == "\"" { inQuote.toggle() }
                     if line[i] == "," && !inQuote { comma = i; break }
                 }
-                let metadata = comma.map { String(line[..<$0]) } ?? line
+                let metadata = (comma.map { String(line[..<$0]) } ?? line).replacingOccurrences(of:"\t",with:" ")
                 name = comma.map { String(line[line.index(after: $0)...]).trimmingCharacters(in: .whitespaces) }
                 if name?.isEmpty != false { name = attribute("tvg-name", in: metadata) }
                 group = attribute("group-title", in: metadata) ?? "Weitere Sender"
                 meta = [:]
-                for key in ["collection","cast","director","year","plot","release","tvg-id","catchup-source","trailer","intro","recap"] { meta[key] = attribute(key,in:metadata) }
+                for key in ["tvg-name","tvg-type","type","tvg-language","tvg-country","tvg-quality","language","country","quality","original-title","collection","cast","director","year","plot","release","tvg-id","catchup-source","trailer","intro","recap"] { meta[key] = attribute(key,in:metadata) }
                 logo = attribute("tvg-logo", in: metadata).flatMap { webURL($0, base: base) }
-            } else if line.hasPrefix("#EXTGRP:") {
+            } else if line.prefix(8).uppercased()=="#EXTGRP:" {
                 group = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
             } else if !line.isEmpty && !line.hasPrefix("#"), let url = webURL(line, base: base) {
-                if seen.insert(url).inserted {
-                    result.append(Channel(name: name ?? "Stream \(result.count + 1)", group: group.isEmpty ? "Weitere Sender" : group, url: url, logo: logo, meta: meta))
+                let title=name ?? "Stream \(result.count + 1)"
+                let category=group.isEmpty ? "Weitere Sender" : group
+                meta["kind"]=kind(url,category,title,meta)
+                let keys=["kind","tvg-id","tvg-name","tvg-language","tvg-country","tvg-quality","language","country","quality","original-title"]
+                let identity: [String] = [url.absoluteString,name ?? "",category] + keys.map { meta[$0] ?? "" }
+                if variants.insert(identity).inserted {
+                    // The first row retains its legacy URL ID, including on manual refresh.
+                    if !seen.insert(url).inserted {
+                        let bytes=Data(identity.joined(separator:"\u{0}").utf8)
+                        meta["m3uID"]=SHA256.hash(data:bytes).map { String(format:"%02x",$0) }.joined()
+                    }
+                    result.append(Channel(name:title,group:category,url:url,logo:logo,meta:meta))
                 }
                 meta = [:]; name = nil; group = "Weitere Sender"; logo = nil
             }
@@ -87,7 +124,7 @@ struct Playlist {
         return result
     }
     static func attribute(_ key: String, in text: String) -> String? {
-        guard let start = text.range(of: key + "=\"", options: .caseInsensitive) else { return nil }
+        guard let start = text.range(of: " " + key + "=\"", options: .caseInsensitive) else { return nil }
         let tail = text[start.upperBound...]
         guard let end = tail.firstIndex(of: "\"") else { return nil }
         let value = String(tail[..<end])

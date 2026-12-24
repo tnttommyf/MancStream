@@ -7,8 +7,8 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
         applicationId 'com.mancstream.iptv'
-        versionCode = (project.findProperty('mancReleaseCode') ?: '31').toString().toInteger()
-        versionName '2.4.4'
+        versionCode = (project.findProperty('mancReleaseCode') ?: '32').toString().toInteger()
+        versionName '2.4.5'
     }
     sourceSets.main.assets.srcDirs = ['src/main/assets','../iOSWatch']
 }

@@ -75,4 +75,23 @@ public class AndroidRepairTest {
         assertEquals("live",rows.getJSONObject(2).getString("kind"));
         assertTrue(urls.containsValue("http://cdn.example/1.mkv"));
     }
+    @Test public void playlistAliasesAndBroadcasts() throws Exception {
+        String first="#EXTINF:-1 tvg-name=\"True Crime\" group-title=\"DE Doku Serien 24/7\",DE HD\nhttps://example.com/1\n";
+        String alias="#EXTINF:-1 tvg-name=\"True Crime\" group-title=\"UK Cinema\",UK FHD\nhttps://example.com/1\n";
+        String body="#EXTM3U\n"+first+alias+alias+"#EXTINF:-1 group-title=\"PPV | Live Event\",Tyson Fury\nhttps://example.com/2\n"+
+            "#EXTINF:-1 group-title=\"24/7\",Recorded\nhttps://example.com/movie/3.mp4\n#EXTINF:-1,Show S01E01\nhttps://example.com/series/4.mkv";
+        JSONObject source=new JSONObject().put("kind","link");
+        URL base=new URL("https://example.com/list");
+        Map<String,String> urls=new HashMap<>();
+        JSONArray rows=PlaylistRows.parse(body,base,source,urls);
+        assertEquals(5,urls.size());
+        assertEquals(5,rows.length());
+        assertEquals("True Crime",rows.getJSONObject(0).getJSONObject("meta").getString("tvg-name"));
+        JSONArray again=PlaylistRows.parse(body,base,source,new HashMap<>());
+        String[] kinds={"live","live","live","movies","series"};
+        for(int i=0;i<5;i++){
+            assertEquals(kinds[i],rows.getJSONObject(i).getString("kind"));
+            assertEquals(rows.getJSONObject(i).getString("id"),again.getJSONObject(i).getString("id"));
+        }
+    }
 }

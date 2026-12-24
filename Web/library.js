@@ -152,7 +152,12 @@ function rankedSearch(xs,q,kind){
   const needle=catalogueKey(q)
   if(!needle)return []
   const terms=needle.split(' ')
-  const loose=terms.length===1?matcher(needle):x=>terms.every(term=>x.search.includes(term))
+  // Only accept a transposition on a whole title, never on a metadata word.
+  const swaps=new Set()
+  if(terms.length===1&&needle.length>=4&&needle.length<=64){
+    for(let i=1;i<needle.length;i++)
+      swaps.add(needle.slice(0,i-1)+needle[i]+needle[i-1]+needle.slice(i+1))
+  }
   const compact=terms.join('')
   const buckets=[[],[],[],[],[],[],[]]
   const cached=new Map()
@@ -173,19 +178,21 @@ function rankedSearch(xs,q,kind){
       const entry=cached.get(x.id)
       const local=entry&&entry.title===x.title&&entry.year===x.year?entry.data:null
       const aliases=catalogueTitles(x.meta)
+      if(x.name!==x.title)aliases.push(catalogueKey(x.name))
       if(/[！-～]/.test(x.title))aliases.push(catalogueKey(x.title))
       if(local)aliases.push(...catalogueTitles(local))
       for(const alt of aliases){
         const flat=alt.replaceAll(' ','')
-        const r=alt===needle||flat===compact?1:alt.startsWith(needle)?2:flat.includes(compact)?3:terms.length>1&&terms.every(term=>alt.includes(term))?6:-1
+        const r=alt===needle||flat===compact?1:alt.startsWith(needle)?2:flat.includes(compact)||terms.length>1&&terms.every(term=>alt.includes(term))?3:-1
         if(r>=0&&(rank<0||r<rank))rank=r
       }
-      if(rank<0&&x.name!==x.title&&catalogueKey(x.name).replaceAll(' ','').includes(compact))rank=3
-      if(rank<0&&x.search.includes(needle))rank=4
-      if(rank<0&&[x.meta.genre,x.meta.cast,x.meta.director,local?.genre,local?.cast,local?.director]
+      if(rank<0&&terms.length>1&&terms.every(term=>name.includes(term)))rank=3
+      if(rank<0&&x.year===needle)rank=4
+      if(rank<0&&[x.group,x.meta.genre,x.meta.cast,x.meta.director,local?.genre,local?.cast,local?.director]
         .some(v=>v&&searchKey(v).includes(needle)))rank=4
       if(rank<0&&needle.length>=5&&[x.meta.plot,local?.plot].some(v=>v&&(' '+searchKey(v)+' ').includes(' '+needle+' ')))rank=5
-      if(rank<0&&loose(x))rank=6
+      if(rank<0&&x.year&&terms.includes(x.year)&&terms.every(term=>term===x.year||name.includes(term)))rank=4
+      if(rank<0&&swaps.has(name))rank=6
     }
     if(rank>=0)buckets[rank].push(x)
   }
