@@ -566,10 +566,23 @@ struct PlayerScreen: View {
         }
         .task { await monitor() }
     }
+    private static func ppvLabel(_ label:String) -> Bool {
+        label.range(of:#"(?i)\b(?:ppv|pay[\s_-]*per[\s_-]*view)\b"#, options:.regularExpression) != nil
+    }
+    private static func ppvResume(_ position:Double, _ ranges:[(Double,Double)]) -> Double? {
+        guard position.isFinite, position >= 0 else { return nil }
+        var target:Double?
+        for (start,end) in ranges where start.isFinite && end.isFinite && end > start {
+            if start <= position && position < end { return nil }
+            if start > position && start < (target ?? .infinity) { target=start }
+        }
+        return target
+    }
     private func monitor() async {
             weak var observedLiveItem: AVPlayerItem?
             var livePosition: Double?
             var correctedWindow = false
+            var ppv = false
             while !Task.isCancelled {
                 session.checkDeadline()
                 if let engine=session.decoder,!failed {
@@ -618,6 +631,7 @@ struct PlayerScreen: View {
                     if liveChannel {
                         if observedLiveItem !== item {
                             observedLiveItem = item
+                            ppv = Self.ppvLabel(channel.group) || Self.ppvLabel(channel.name)
                             livePosition = nil
                             correctedWindow = false
                             health = StreamHealth()
@@ -629,16 +643,30 @@ struct PlayerScreen: View {
                             if session.running && item.status == .readyToPlay { interrupted = false }
                             correctedWindow = false
                         }
-                        // Only recover an expired sliding window after playback actually started.
+                        // For PPV a finite event may contain several separate seekable ranges.
+                        // Resume at the next valid time, never at the end of the event.
                         // Leave transient starvation, pauses and buffered DVR material alone.
                         if waiting, !advanced, !correctedWindow, !interrupted,
                            item.status == .readyToPlay, item.isPlaybackBufferEmpty,
-                           let previous = livePosition, previous > 0, position == previous,
-                           let window = item.seekableTimeRanges.first?.timeRangeValue,
-                           window.start.seconds.isFinite, window.start.seconds > position,
-                           window.duration.seconds.isFinite, window.duration.seconds > 0 {
-                            correctedWindow = true
-                            player.seek(to: .positiveInfinity, completionHandler: { _ in })
+                           let previous = livePosition, position == previous {
+                            if ppv {
+                                let ranges = item.seekableTimeRanges.map { value -> (Double,Double) in
+                                    let span = value.timeRangeValue
+                                    return (span.start.seconds,span.end.seconds)
+                                }
+                                if let target = Self.ppvResume(position,ranges) {
+                                    correctedWindow = true
+                                    player.seek(to:CMTime(seconds:target,preferredTimescale:90000),
+                                                toleranceBefore:.zero,toleranceAfter:.zero,
+                                                completionHandler:{ _ in })
+                                }
+                            } else if previous > 0,
+                                  let window = item.seekableTimeRanges.first?.timeRangeValue,
+                                  window.start.seconds.isFinite, window.start.seconds > position,
+                                  window.duration.seconds.isFinite, window.duration.seconds > 0 {
+                                correctedWindow = true
+                                player.seek(to: .positiveInfinity, completionHandler: { _ in })
+                            }
                         }
                         if position.isFinite { livePosition = position }
                     }

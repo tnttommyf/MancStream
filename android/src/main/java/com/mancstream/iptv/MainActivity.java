@@ -1083,11 +1083,27 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(data!=null)data.close();
         if(old!=null)old.release();
     }
+    private static boolean ppvLabel(String label){
+        return java.util.regex.Pattern.compile("(?iu)\\b(?:ppv|pay[\\s_-]*per[\\s_-]*view)\\b").matcher(label).find();
+    }
+    private boolean ppvLive(){
+        if(stations.isEmpty())return false;
+        JSONObject row=byId.get(current);
+        return row!=null && "live".equals(row.optString("kind")) &&
+            (ppvLabel(row.optString("group")) || ppvLabel(row.optString("name")));
+    }
     private void platformFailure(){
         long saved=position();
         closePlatform();
         if(player==null)return;
         surface.setPlayer(player);
+        if(ppvLive()){
+            // startPlatform stopped ExoPlayer. A seek alone cannot leave STATE_IDLE.
+            bufferingAt=0;
+            if(wantPlay)recover(null,playbackGerman);
+            else {player.pause();player.prepare();}
+            return;
+        }
         if(saved>0)player.seekTo(saved);
         loadingBox.setVisibility(View.GONE);
         Toast.makeText(this,playbackGerman?"Format oder Stream nicht verfügbar":"Format or stream unavailable",Toast.LENGTH_LONG).show();
@@ -1583,7 +1599,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 if(player==null||token!=mediaGeneration||player.isPlaying()||player.getPlaybackState()==Player.STATE_READY)return;
                 if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
                 // Retrying a stale segment at the same timestamp cannot rejoin a sliding live window.
-                if(player.getPlaybackState()==Player.STATE_ENDED || expiredLiveWindow)
+                if(player.getPlaybackState()==Player.STATE_ENDED || expiredLiveWindow ||
+                   (error==null && ppvLive() && player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic()))
                     player.seekToDefaultPosition();
                 player.prepare();player.play();
             },delay);
