@@ -149,8 +149,12 @@ function searchNow(q){
   document.querySelector('#browse').hidden=!!q
   if(!out.dataset.actions)out.dataset.actions=String(actions.length)
   actions.length=Number(out.dataset.actions)
-  const rows=q?rankedSearch(items,q,page==='Home'?'':param):[]
-  out.innerHTML=q?Object.entries(kinds()).sort(([a],[b])=>Number(rows[0]?.kind===b)-Number(rows[0]?.kind===a)).map(([k,label])=>shelf(label,rows.filter(x=>x.kind===k),false,false,true)).join('')||(lib.error||lib.warning||lib.loading?importStatus():t('No entries','Keine Einträge')):''
+  const kind=page==='Home'?'':param
+  const rows=q?rankedSearch(items,q,kind):[]
+  const sections=Object.entries(kinds()).filter(([k])=>!kind||k===kind)
+  sections.sort(([a],[b])=>Number(rows[0]?.kind===b)-Number(rows[0]?.kind===a))
+  out.innerHTML=q?sections.map(([k,label])=>shelf(label,rows.filter(x=>x.kind===k),false,false,true)).join(''):''
+  if(q&&!rows.length)out.insertAdjacentHTML('beforeend',lib.error||lib.warning||lib.loading?importStatus():t('No entries','Keine Einträge'))
   observeCovers()
   return true
 }

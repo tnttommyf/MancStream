@@ -170,7 +170,7 @@ function grid(xs){
   return '<div class="grid">'+xs.slice(0,limit).map(x=>tile(x,page==='list'&&param.resume)).join('')+'</div>'+(xs.length>limit?button(t('More','Mehr'),()=>{limit+=60;draw()},'wide'):'')+(!xs.length?'<p>'+t('No entries','Keine Einträge')+'</p>':'')
 }
 function shelf(title,xs,category=false,resume=false,searchResults=false){
-  if(!xs.length)return ''
+  if(!xs.length)return searchResults?'<div class="line"><h2>'+esc(title)+' (0)</h2></div>':''
   return '<div class="line"><h2>'+esc(title)+(searchResults?' ('+xs.length+')':'')+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>category&&xs[0].kind==='live'?play(xs[0]):go('list',{title,resume,searchResults,searchKind:category?xs[0].kind:null,grouped:!searchResults&&!!xs[0].badge,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+(searchResults&&xs[0].kind==='live'?xs:xs.slice(0,16)).map(x=>tile(x,resume)).join('')+'</div>'
 }
 function picker(){
@@ -195,7 +195,7 @@ function home(){
 }
 function search(xs,title=''){
   const results=filter?(param?.searchKind?rankedSearch(items,filter,param.searchKind):rankedSearch(xs,filter)):xs
-  const heading=title?'<h1>'+esc(title)+(param.searchResults?' ('+results.length+')':'')+'</h1>':''
+  const heading=title?'<h1>'+esc(title)+(param.searchResults||filter&&param.searchKind?' ('+results.length+')':'')+'</h1>':''
   return heading+'<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(results)
 }
 function catalogue(){
