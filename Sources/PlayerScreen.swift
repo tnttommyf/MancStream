@@ -594,7 +594,7 @@ struct PlayerScreen: View {
                 if let engine=session.decoder,!failed {
                     ready=engine.isReadyToPlay
                     buffering=engine.loadState != .playable
-                    if ppv && channel.category == .live {
+                    if channel.category == .live && ppv {
                         if session.transition || (engine.playbackState == .paused && session.hasDecodedFrame) {decoderStart=Date()}
                         if session.hasDecodedFrame && session.running {
                             if !liveListReady {liveListReady=true}
@@ -603,7 +603,7 @@ struct PlayerScreen: View {
                         if engine.playbackState == .finished || session.decoderFailure != nil || Date().timeIntervalSince(decoderStart)>16 {
                             failed=true;buffering=false
                             issue=tr("PPV: no playable video received.","PPV: Kein abspielbares Videobild empfangen.")
-                            engine.shutdown()
+                            session.stopFailedPPV(engine)
                         }
                         do {try await Task.sleep(nanoseconds:500_000_000)} catch {break}
                         continue
@@ -797,7 +797,13 @@ struct PlayerScreen: View {
                                 interrupted=false;primed=false
                                 health=StreamHealth(); session.retry(from:lastPosition)
                             }
-                        } else { failed=true }
+                        } else {
+                            failed=true
+                            if liveChannel && ppv {
+                                buffering=false
+                                player.pause()
+                            }
+                        }
                     } else {
                         ready=item.status == .readyToPlay
                         buffering=player.timeControlStatus == .waitingToPlayAtSpecifiedRate

@@ -1136,6 +1136,15 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         Toast.makeText(this,playbackGerman?"Format oder Stream nicht verfügbar":"Format or stream unavailable",Toast.LENGTH_LONG).show();
         if(stations.isEmpty())stopVideo(false);
     }
+    private void preparePpv(){
+        if(player==null || destroyed || surface==null)return;
+        try{player.prepare();player.play();}
+        catch(IllegalStateException invalid){
+            bufferingAt=0;
+            loadingBox.setVisibility(View.GONE);
+            Toast.makeText(this,playbackGerman?"PPV: Decoderstart fehlgeschlagen.":"PPV decoder failed to start.",Toast.LENGTH_LONG).show();
+        }
+    }
     private void startPlatform(){
         final int ticket=++mediaGeneration;
         platformTried=true;
@@ -1169,8 +1178,11 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     if(resumeMs>0&&!ppvLive())mp.seekTo(resumeMs,android.media.MediaPlayer.SEEK_CLOSEST_SYNC);
                     if(wantPlay){mp.start();measure(true);}
                     if(ppvLive())handler.postDelayed(()->{
-                        if(mp==platform && prepared && mp.getVideoWidth()==0 && mp.getVideoHeight()==0)
-                            platformFailure();
+                        if(ticket!=mediaGeneration || mp!=platform || !prepared || player==null)return;
+                        boolean missing;
+                        try{missing=mp.getVideoWidth()<=0 || mp.getVideoHeight()<=0;}
+                        catch(IllegalStateException invalid){missing=true;}
+                        if(missing)platformFailure();
                     },6000);
                     refreshVideoPolicy();
                     loadingBox.setVisibility(View.GONE);reveal();
@@ -1329,8 +1341,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         stationIndex=index;
         stationPanel.invalidateViews();
         player.setMediaItem(MediaItem.fromUri(streams.get(id)));
-        player.prepare();
-        player.play();
+        if(ppvLive())preparePpv();
+        else {player.prepare();player.play();}
         announceStation();
         video.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
@@ -1587,7 +1599,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                androidx.media3.common.util.Util.inferContentType(source.localConfiguration.uri)==C.CONTENT_TYPE_OTHER){
                 ppvFormatTried=true;
                 player.setMediaItem(source.buildUpon().setMimeType(MimeTypes.APPLICATION_M3U8).build());
-                player.prepare();player.play();return;
+                preparePpv();return;
             }
         }
         if(error!=null&&!platformTried&&((error.errorCode>=3001&&error.errorCode<=3004)||
@@ -1649,7 +1661,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 if(player.getPlaybackState()==Player.STATE_ENDED || expiredLiveWindow ||
                    (error==null && ppvLive() && player.isCurrentMediaItemLive() && player.isCurrentMediaItemDynamic()))
                     player.seekToDefaultPosition();
-                player.prepare();player.play();
+                if(ppv)preparePpv();
+                else {player.prepare();player.play();}
             },delay);
             return;
         }
@@ -1740,11 +1753,22 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                     else recover(null,de);
                 }
             }
-            public void onPlayerError(PlaybackException error){if(player==owner&&platform==null)recover(error,de);}
+            public void onPlayerError(PlaybackException error){
+                if(player!=owner || platform!=null)return;
+                if(!ppvLive()){recover(error,de);return;}
+                // Leave the decoder callback before stopping or replacing its media source.
+                int ticket=mediaGeneration;
+                handler.post(()->{
+                    if(!destroyed && player==owner && ticket==mediaGeneration && platform==null &&
+                       owner.getPlayerError()!=null)recover(error,de);
+                });
+            }
         });
         player.setMediaItem(MediaItem.fromUri(streams.get(id)));
         if(seconds>0)player.seekTo(seconds*1000);
-        player.prepare();player.play();handler.postDelayed(tick,1000);
+        if(ppvLive())preparePpv();
+        else {player.prepare();player.play();}
+        handler.postDelayed(tick,1000);
     }
     int ticks;
     final Runnable tick=new Runnable(){public void run(){

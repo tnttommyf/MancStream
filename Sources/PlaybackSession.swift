@@ -187,6 +187,12 @@ struct StreamHealth {
         if audioWarning {activate()}
         player.play()
     }
+    func stopFailedPPV(_ engine:KSMEPlayer) {
+        guard live,decoder === engine else {return}
+        engine.delegate=nil
+        decoder=nil
+        engine.shutdown()
+    }
     func checkDeadline(){SleepClock.shared.check()}
     func expire(){expired=true;stopMedia()}
     func close() {

@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.4.7"
-    CURRENT_PROJECT_VERSION: "30"
+    MARKETING_VERSION: "2.4.8"
+    CURRENT_PROJECT_VERSION: "31"
 packages:
   KSPlayer:
     url: https://github.com/kingslay/KSPlayer.git
