@@ -1086,6 +1086,33 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private static boolean ppvLabel(String label){
         return java.util.regex.Pattern.compile("(?iu)\\b(?:ppv|pay[\\s_-]*per[\\s_-]*view)\\b").matcher(label).find();
     }
+    private boolean ppvFrame, ppvSelectionTried, ppvFormatTried;
+    private void checkPpvVideo(){
+        if(ppvFrame || platform!=null || stableSince==0 || !player.isPlaying() ||
+           SystemClock.elapsedRealtime()-stableSince<6000 || !ppvLive() || !hasWindowFocus())return;
+        if(platformTried){
+            player.stop();loadingBox.setVisibility(View.GONE);
+            Toast.makeText(this,playbackGerman?"PPV: Kein abspielbares Videobild empfangen.":"PPV: no playable video received.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        if(!ppvSelectionTried){
+            ppvSelectionTried=true;
+            Tracks tracks=player.getCurrentTracks();
+            if(!tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)){
+                for(Tracks.Group group:tracks.getGroups()){
+                    if(group.getType()!=C.TRACK_TYPE_VIDEO)continue;
+                    for(int i=0;i<group.length;i++)if(group.isTrackSupported(i)){
+                        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,false)
+                            .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(),i)).build());
+                        stableSince=SystemClock.elapsedRealtime();
+                        return;
+                    }
+                }
+            }
+        }
+        startPlatform();
+    }
     private boolean ppvLive(){
         if(stations.isEmpty())return false;
         JSONObject row=byId.get(current);
@@ -1139,8 +1166,12 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 try{
                     prepared=true;bufferingAt=0;
                     surface.findViewById(androidx.media3.ui.R.id.exo_shutter).setVisibility(View.INVISIBLE);
-                    if(resumeMs>0)mp.seekTo(resumeMs,android.media.MediaPlayer.SEEK_CLOSEST_SYNC);
+                    if(resumeMs>0&&!ppvLive())mp.seekTo(resumeMs,android.media.MediaPlayer.SEEK_CLOSEST_SYNC);
                     if(wantPlay){mp.start();measure(true);}
+                    if(ppvLive())handler.postDelayed(()->{
+                        if(mp==platform && prepared && mp.getVideoWidth()==0 && mp.getVideoHeight()==0)
+                            platformFailure();
+                    },6000);
                     refreshVideoPolicy();
                     loadingBox.setVisibility(View.GONE);reveal();
                 }catch(RuntimeException e){platformFailure();}
@@ -1291,6 +1322,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         stableSince=0;attempts=0;alternateTried=false;bufferingAt=0;
         player.stop();
         player.clearMediaItems();
+        if(ppvSelectionTried)player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO).build());
+        ppvFrame=false;ppvSelectionTried=false;ppvFormatTried=false;
         closePlatform();platformTried=false;surface.setPlayer(player);current=id;updateHeader();reveal();
         stationIndex=index;
         stationPanel.invalidateViews();
@@ -1545,6 +1579,17 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     long bufferingAt;
     private void recover(PlaybackException error,boolean de){
         if(player==null)return;
+        // Extensionless PPV endpoints may return an HLS playlist to the progressive extractor.
+        if(error!=null && error.errorCode==PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+           !ppvFormatTried && !platformTried && ppvLive()){
+            MediaItem source=player.getCurrentMediaItem();
+            if(source!=null && source.localConfiguration!=null &&
+               androidx.media3.common.util.Util.inferContentType(source.localConfiguration.uri)==C.CONTENT_TYPE_OTHER){
+                ppvFormatTried=true;
+                player.setMediaItem(source.buildUpon().setMimeType(MimeTypes.APPLICATION_M3U8).build());
+                player.prepare();player.play();return;
+            }
+        }
         if(error!=null&&!platformTried&&((error.errorCode>=3001&&error.errorCode<=3004)||
             (error.errorCode>=4001&&error.errorCode<=4005)||error.errorCode==5001||error.errorCode==5002)){
             startPlatform();return;
@@ -1558,8 +1603,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         }
         final boolean expiredLiveWindow=!stations.isEmpty() && error!=null && error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW;
         boolean permanent=status==401||status==403||status==404||"cleartext".equals(network)||"tls".equals(network);
+        final boolean ppv=ppvLive();
+        if(ppv && status==410)permanent=true;
         JSONObject provider=sources.optJSONObject(selected);
-        if(!expiredLiveWindow&&!alternateTried&&provider!=null&&"provider".equals(provider.optString("kind"))&&
+        if(!(ppv && permanent)&&!expiredLiveWindow&&!alternateTried&&provider!=null&&"provider".equals(provider.optString("kind"))&&
            status!=401&&status!=403&&(network.equals("network")||network.equals("dns"))&&current.startsWith("xc-")){
             alternateTried=true;
             String id=current,old=streams.get(id);
@@ -1590,7 +1637,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             return;
         }
         android.util.Log.w("MancStream","playback code="+(error==null?0:error.errorCode)+" http="+status+" attempt="+attempts);
-        if(!permanent&&attempts<RETRY_MS.length){
+        if(!permanent&&attempts<(ppv?2:RETRY_MS.length)){
             long delay=RETRY_MS[attempts++];
             int token=mediaGeneration;
             loadingBox.setVisibility(View.VISIBLE);
@@ -1613,7 +1660,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:reason=de?"Anbieter hat den Stream abgelehnt":"Provider rejected the stream";break;
             case PlaybackException.ERROR_CODE_DECODING_FAILED:reason=de?"Videoformat nicht unterstützt":"Unsupported video format";break;
         }
-        if(status==404)reason=de?"Stream aktuell nicht verfügbar (HTTP 404).":"Stream currently unavailable (HTTP 404).";
+        if(ppv && (status==404 || status==410))reason=(de?"PPV derzeit nicht verfügbar":"PPV currently unavailable")+" (HTTP "+status+")";
+        else if(status==404)reason=de?"Stream aktuell nicht verfügbar (HTTP 404).":"Stream currently unavailable (HTTP 404).";
         else if("dns".equals(network))reason=de?"Stream-Host konnte nicht aufgelöst werden (DNS).":"Stream host DNS lookup failed.";
         else if("cleartext".equals(network))reason=de?"Android blockiert HTTP am Streamziel. HTTPS verwenden.":"Android blocked HTTP at the stream destination. Use HTTPS.";
         else if("tls".equals(network))reason=de?"Zertifikat oder TLS-Verbindung ungültig.":"TLS or certificate error.";
@@ -1670,7 +1718,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         video.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)layoutPlayer();});
         video.post(this::layoutPlayer);
         final ExoPlayer owner=player;
+        ppvFrame=false;ppvSelectionTried=false;ppvFormatTried=false;
         player.addListener(new Player.Listener(){
+            @Override public void onRenderedFirstFrame(){if(player==owner)ppvFrame=true;}
             @Override public void onEvents(Player source,Player.Events events){
                 if(player==owner && platform==null && events.containsAny(
                         Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
@@ -1711,7 +1761,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             long d=duration();timeline.setEnabled(d>0&&(prepared||player.isCurrentMediaItemSeekable()));
             if(!dragging&&d>0)timeline.setProgress((int)(position()*1000/d));
         }
-        if(bufferingAt>0&&SystemClock.elapsedRealtime()-bufferingAt>30000){
+        if(!stations.isEmpty()&&!ppvFrame)checkPpvVideo();
+        if(bufferingAt>0&&SystemClock.elapsedRealtime()-bufferingAt>(ppvLive()?16000:30000)){
             if(platform!=null){platformFailure();return;}
             bufferingAt=0;player.stop();
             recover(null,playbackGerman);

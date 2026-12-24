@@ -84,6 +84,7 @@ struct StreamHealth {
         }
     }
     private var url: URL
+    weak var liveDisplay: AVPlayerViewController?
     var decoderFailure:Int?
     @Published var decoder:KSMEPlayer?
     var hasDecodedFrame:Bool {decoder?.videoOutput?.pixelBuffer != nil}
@@ -105,7 +106,7 @@ struct StreamHealth {
         // refresh. KSPlayer still schedules presentation against audio PTS.
         KSOptions.preferredFrame = false
         let options=KSOptions()
-        options.hardwareDecode=true
+        options.hardwareDecode = !live // Only PPV reaches this fallback for live streams.
         options.userAgent="MancStream/2.2.2"
         options.preferredForwardBufferDuration=1.5
         options.maxBufferDuration=16

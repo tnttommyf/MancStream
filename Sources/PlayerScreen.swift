@@ -14,11 +14,13 @@ struct NativeVideoPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
     var gravity: AVLayerVideoGravity = .resizeAspect
     var live: LiveActions?
+    var display: ((AVPlayerViewController)->Void)? = nil
     var transition:()->Void
     var liveTransition: (Bool) -> Void = { _ in }
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
+        display?(controller)
         context.coordinator.observe(controller)
         controller.showsPlaybackControls = true
         controller.allowsPictureInPicturePlayback = true
@@ -333,7 +335,7 @@ struct PlayerScreen: View {
                     .overlay {
                         if !locked && (!expanded || showing) { DecoderControls(engine:engine,german:german) }
                     }
-            } else { NativeVideoPlayer(player:session.player,gravity:gravity,live:live,transition:session.protectTransition,liveTransition:session.livePictureTransition) }
+            } else { NativeVideoPlayer(player:session.player,gravity:gravity,live:live,display:{ controller in if channel.category == .live {session.liveDisplay=controller} },transition:session.protectTransition,liveTransition:session.livePictureTransition) }
         }
             .simultaneousGesture(TapGesture().onEnded { if expanded {reveal()} })
             .overlay(alignment:.topLeading) {
@@ -583,11 +585,29 @@ struct PlayerScreen: View {
             var livePosition: Double?
             var correctedWindow = false
             var ppv = false
+            var noPictureSince:TimeInterval?
+            var triedVideoTrack=false
+            var displayed=false
+            var ppvStart:TimeInterval?
             while !Task.isCancelled {
                 session.checkDeadline()
                 if let engine=session.decoder,!failed {
                     ready=engine.isReadyToPlay
                     buffering=engine.loadState != .playable
+                    if ppv && channel.category == .live {
+                        if session.transition || (engine.playbackState == .paused && session.hasDecodedFrame) {decoderStart=Date()}
+                        if session.hasDecodedFrame && session.running {
+                            if !liveListReady {liveListReady=true}
+                            decoderStart=Date()
+                        }
+                        if engine.playbackState == .finished || session.decoderFailure != nil || Date().timeIntervalSince(decoderStart)>16 {
+                            failed=true;buffering=false
+                            issue=tr("PPV: no playable video received.","PPV: Kein abspielbares Videobild empfangen.")
+                            engine.shutdown()
+                        }
+                        do {try await Task.sleep(nanoseconds:500_000_000)} catch {break}
+                        continue
+                    }
                     if engine.playbackState == .finished {
                         if channel.category == .series {
                             episodeEnded()
@@ -621,6 +641,7 @@ struct PlayerScreen: View {
                 if let item=session.player.currentItem,!failed {
                     let player=session.player
                     if session.transition {
+                        ppvStart=nil;noPictureSince=nil
                         health=StreamHealth()
                         do {try await Task.sleep(nanoseconds:500_000_000)} catch {break}
                         continue
@@ -631,10 +652,36 @@ struct PlayerScreen: View {
                     if liveChannel {
                         if observedLiveItem !== item {
                             observedLiveItem = item
+                            noPictureSince=nil; triedVideoTrack=false; displayed=false; ppvStart=nil
                             ppv = Self.ppvLabel(channel.group) || Self.ppvLabel(channel.name)
                             livePosition = nil
                             correctedWindow = false
                             health = StreamHealth()
+                        }
+                        if ppv && !displayed && !fallbackAttempted && scenePhase == .active &&
+                           (waiting || item.status == .unknown) {
+                            let now=ProcessInfo.processInfo.systemUptime
+                            if ppvStart == nil {ppvStart=now}
+                        } else {ppvStart=nil}
+                        if ppv && !fallbackAttempted && !displayed {
+                            let now=ProcessInfo.processInfo.systemUptime
+                            if scenePhase != .active || !session.running || item.status != .readyToPlay {
+                                noPictureSince=nil
+                            } else if session.liveDisplay?.isReadyForDisplay == true && item.presentationSize.width>0 {
+                                displayed=true
+                            } else if let since=noPictureSince,now-since>=6 {
+                                let video=item.tracks.filter { $0.assetTrack?.mediaType == .video }
+                                if !triedVideoTrack,!video.contains(where:{$0.isEnabled}),let track=video.first {
+                                    track.isEnabled=true
+                                    triedVideoTrack=true
+                                    noPictureSince=now
+                                } else {
+                                    fallbackAttempted=true; decoderStart=Date()
+                                    ready=false;buffering=true;interrupted=false
+                                    session.decode(from:0)
+                                    continue
+                                }
+                            } else if noPictureSince == nil {noPictureSince=now}
                         }
                         // A playing status alone is not evidence that the media clock recovered.
                         let advanced = position.isFinite && livePosition.map { position > $0 } == true
@@ -673,12 +720,20 @@ struct PlayerScreen: View {
                     let snapshot=health.update(now:ProcessInfo.processInfo.systemUptime,position:session.position,
                         playing:session.running,waitingForData:waiting || item.status == .unknown || (liveChannel && session.running))
                     if snapshot.stable && retries>0 {retries=0}
-                    let stalled=snapshot.stalled
+                    let ppvTimeout=liveChannel && ppv && ppvStart.map { ProcessInfo.processInfo.systemUptime-$0 >= 16 } == true
+                    let stalled=snapshot.stalled || ppvTimeout
                     if item.status == .failed || interrupted || stalled {
                         let failure=item.error as NSError?
                         let nested=(failure?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
                         let http=item.errorLog()?.events.last?.errorStatusCode ?? 0
                         let unsupported=[-11828,-11829,-11833,-11838].contains(failure?.code ?? 0) || nested == -12938 || failure?.code == -12938
+                        if liveChannel && ppv && !fallbackAttempted && !(400...599).contains(http) &&
+                           (unsupported || ppvTimeout || nested == -12847 || failure?.code == -12847) {
+                            fallbackAttempted=true; decoderStart=Date()
+                            ready=false;buffering=true;interrupted=false
+                            session.decode(from:0)
+                            continue
+                        }
                         let episode=channel.category == .series
                         let candidate=episode ? ((item.asset as? AVURLAsset)?.url ?? channel.url) : channel.url
                         let legacy=["mkv","webm","flv","wmv","avi","mpg","mpeg","ts"].contains(candidate.pathExtension.lowercased())
@@ -717,7 +772,10 @@ struct PlayerScreen: View {
                         else if status>=400 { issue="HTTP "+String(status) }
                         else if [-11828,-11829,-11833,-11838].contains(error?.code ?? 0) { issue=tr("AVPlayer cannot open this format or codec.","AVPlayer kann dieses Format oder diesen Codec nicht öffnen.") }
                         else { issue=tr("Playback interrupted","Wiedergabe unterbrochen")+" · AVPlayer "+String(code ?? status) }
-                        if !episodeFormat && retries<StreamHealth.delays.count && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
+                        if liveChannel && ppv && [404,410].contains(status) {
+                            issue=tr("PPV currently unavailable.","PPV derzeit nicht verfügbar.")+" (HTTP "+String(status)+")"
+                        }
+                        if !(liveChannel && ppv && (status==410 || retries>=2)) && !episodeFormat && retries<StreamHealth.delays.count && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
                             let delay=StreamHealth.delays[retries]
                             PlaybackSession.log.notice("Retry after \(delay,privacy:.public)s HTTP \(status,privacy:.public) AV \(code ?? 0,privacy:.public)")
                             retries+=1
