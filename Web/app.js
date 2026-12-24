@@ -116,12 +116,21 @@ function play(x){
   if(x.meta.seriesID){go('detail',x.id);return}
   send('play',x.id,{favourites:x.kind==='live'?stars().map(y=>y.id):[],title:x.title,programme:x.kind==='live'?nowPlaying(x.id):'',next:!!following(x),intro:Number(x.meta.intro)||0,recap:Number(x.meta.recap)||0,position:room?0:Math.floor(rec(x).position||0),de:!!state.de})
 }
+// Keep only view state in memory. Results still come from the normal search.
+const searchViews=new Map()
+function rememberSearchView(){
+  const out=main.querySelector('#results')
+  if(!out?.dataset.scope)return
+  const query=main.querySelector('#query')?.value
+  if(!query){searchViews.delete(out.dataset.scope);return}
+  searchViews.set(out.dataset.scope,{query,y:scrollY,left:Array.from(out.querySelectorAll('.row'),row=>row.scrollLeft)})
+}
 function go(next,p,reset=false){
   if(page==='list'||page==='kind')send('preview','',{ids:[]})
   if(reset)stack=[]
   else stack.push([page,param,filter,limit,scrollY])
   if(next==='detail'){chosenSeason=null;requestedSeries=''}
-  page=next;param=p;filter='';limit=60;draw();scrollTo(0,0)
+  page=next;param=p;filter='';limit=60;draw();if(!main.querySelector('#results')||!main.querySelector('#query')?.value)scrollTo(0,0)
 
 }
 window.backPage=()=>{
@@ -303,9 +312,9 @@ function content(){
   }
 }
 function draw(){
-  const oldSearch=main.querySelector('#results')
+  rememberSearchView()
   const queryScope=JSON.stringify([lib.selected,page,page==='kind'?param:null])
-  const keepQuery=oldSearch?.dataset.scope===queryScope?main.querySelector('#query')?.value:''
+  const savedSearch=searchViews.get(queryScope)
   if(socket&&!inWatch())disconnect()
   if(room?.pending&&!room.local&&loadedSeries.has(room.pending))queueMicrotask(resolveGuest)
   actions=[]
@@ -325,7 +334,12 @@ function draw(){
   const searchResults=main.querySelector('#results')
   if(searchResults){
     searchResults.dataset.scope=queryScope
-    if(keepQuery){main.querySelector('#query').value=keepQuery;searchNow(keepQuery.trim())}
+    if(savedSearch){
+      main.querySelector('#query').value=savedSearch.query
+      searchNow(savedSearch.query.trim())
+      searchResults.querySelectorAll('.row').forEach((row,i)=>{row.scrollLeft=savedSearch.left[i]||0})
+      scrollTo(0,savedSearch.y)
+    }
   }
   if(page==='shelf'||libraryBounds)positionLibrary()
 }
