@@ -1,0 +1,53 @@
+name: Mobile 246 package
+on:
+  push:
+    branches: [delivery/ios246alt]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o /tmp/xcodegen.zip
+          echo "a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  /tmp/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q /tmp/xcodegen.zip -d /tmp/xgen
+          dirname "$(find /tmp/xgen -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
+      - run: xcodegen generate
+      - name: Validate playlist parser
+        run: |
+          echo 'import Foundation' >/tmp/Search.swift
+          sed -n '/private static func stationKey/,/^    }/p' Sources/PlayerScreen.swift | sed 's/private static func/func/' >>/tmp/Search.swift
+          echo 'for n in ["True Crime","TRUE-CRIME","Trüe★Crime","True   Crime","TrueCrime"] { precondition(stationKey(n)=="truecrime") }' >>/tmp/Search.swift
+          swift /tmp/Search.swift
+          swiftc Sources/Playlist.swift Sources/SleepCountdown.swift Tests/ParserSmoke.swift -o /tmp/parser-smoke
+          /tmp/parser-smoke
+      - name: Verify native Xtream import on port 8080
+        run: |
+          python3 Tests/xtream_server.py &
+          trap 'kill $!' EXIT
+          swiftc Sources/Source.swift Sources/Playlist.swift Sources/Xtream.swift Tests/XtreamSmoke.swift -o /tmp/xc-smoke
+          /tmp/xc-smoke
+      - name: Compile unsigned iPhone app
+        run: xcodebuild -project MancStream.xcodeproj -scheme MancStream -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MancStream.app Payload/
+          zip -qr MancStream-2.4.6.ipa Payload
+          unzip -t MancStream-2.4.6.ipa
+          python3 Tests/package.py MancStream-2.4.6.ipa
+          unzip -p MancStream-2.4.6.ipa Payload/MancStream.app/WatchTogether.js | cmp - iOSWatch/WatchTogether.js
+      - name: Transfer validated IPA to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DRAFT=repos/tnttommyf/MancStream/releases/496284601
+          test "$(gh api "$DRAFT" --jq .draft)" = true
+          if gh api "$DRAFT" --jq '.assets[].name' | grep -Fxq 'MancStream-2.4.6.ipa'; then exit 0; fi
+          shasum -a 256 MancStream-2.4.6.ipa
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary @MancStream-2.4.6.ipa "https://uploads.github.com/$DRAFT/assets?name=MancStream-2.4.6.ipa" -o /tmp/upload.json
