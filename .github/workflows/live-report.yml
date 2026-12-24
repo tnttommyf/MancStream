@@ -1,0 +1,24 @@
+name: Temporary Live TV report
+on:
+  push:
+    branches: [delivery/live-diagnostic245]
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild -project MancStream.xcodeproj -scheme MancStream -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee /tmp/build.log | grep -E 'error:|BUILD |Resolve Package|warning:.*TemporaryLive'
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/MancStream.app Payload/
+          zip -qr MancStream-Live-Diagnose.ipa Payload
+          unzip -tq MancStream-Live-Diagnose.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Live-Diagnose
+          path: MancStream-Live-Diagnose.ipa

@@ -215,6 +215,7 @@ struct PlayerScreen: View {
         channel=next
         failed=false; ready=false; retries=0; primed=false; interrupted=false
         buffering=true;lastPosition=0;issue=""
+        if channel.category == .live { LiveTrace.shared.sample(session.player,.tune) }
         session.tune(next.url)
         UISelectionFeedbackGenerator().selectionChanged()
         announce()
@@ -430,6 +431,11 @@ struct PlayerScreen: View {
                 Spacer()
                 VStack { Text(stations.isEmpty && !displayName.isEmpty ? displayName : channel.name).font(.headline).lineLimit(1); Text(channel.group).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
+                if channel.category == .live {
+                    ShareLink(item:TemporaryLiveReport(),preview:SharePreview("MancStream Live TV")) {
+                        Text(tr("Report","Diagnose")).font(.caption)
+                    }
+                }
                 ShareLink(item:channel.name) { Image(systemName:"square.and.arrow.up").font(.title3) }.accessibilityLabel(tr("Share name","Sendernamen teilen"))
             }.padding(.vertical,4)
             }
@@ -512,6 +518,7 @@ struct PlayerScreen: View {
         .onChange(of:session.expired){_,value in if value {expanded=false}}
         .padding(.horizontal,expanded ? 0:12).background(Color.black.ignoresSafeArea()).tint(playerAccent).preferredColorScheme(.dark)
         .onAppear { if !started { started=true
+            if channel.category == .live { LiveTrace.shared.sample(session.player,.open) }
             session.measure=measure
             session.track(channel.id)
             if channel.category != .live && resume>0 && resume.isFinite { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
@@ -569,6 +576,7 @@ struct PlayerScreen: View {
     private func monitor() async {
             while !Task.isCancelled {
                 session.checkDeadline()
+                if channel.category == .live { LiveTrace.shared.sample(session.player,.tick,list:!expanded && !stations.isEmpty) }
                 if let engine=session.decoder,!failed {
                     ready=engine.isReadyToPlay
                     buffering=engine.loadState != .playable
@@ -666,6 +674,7 @@ struct PlayerScreen: View {
                         if !episodeFormat && retries<StreamHealth.delays.count && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
                             let delay=StreamHealth.delays[retries]
                             PlaybackSession.log.notice("Retry after \(delay,privacy:.public)s HTTP \(status,privacy:.public) AV \(code ?? 0,privacy:.public)")
+                            if channel.category == .live { LiveTrace.shared.sample(player,.retry,interrupted:interrupted,stalled:stalled) }
                             retries+=1
                             health=StreamHealth()
                             ready=false;buffering=true
