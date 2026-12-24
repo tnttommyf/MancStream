@@ -1,0 +1,23 @@
+name: Live transport source
+on:
+  push:
+    branches: [delivery/media249]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          mkdir /tmp/source
+          ffmpeg -loglevel error -stream_loop -1 -i Tests/Media/rolling.ts -t 2100 -vf scale=1280:720 -c:v libx264 -preset ultrafast -threads 3 -g 48 -sc_threshold 0 -c:a aac -b:a 64k -hls_time 2 -hls_list_size 0 -hls_flags single_file -f hls /tmp/source/rolling.m3u8
+          head -10 /tmp/source/rolling.m3u8
+          du -h /tmp/source/*
+          ffprobe -v error -show_entries stream=codec_name,start_time,duration,width,height -of csv /tmp/source/rolling.ts
+          ffprobe -v error -show_entries packet=stream_index,pts_time,dts_time -of csv=p=0 /tmp/source/rolling.ts | python3 -c 'import sys; p=[[float(x.split(",")[2]) for x in lines if x.startswith(str(i)+",")] for lines in [list(sys.stdin)] for i in [0,1]]; print("DTS",[(len(x),x[0],x[-1],min(b-a for a,b in zip(x,x[1:])),max(b-a for a,b in zip(x,x[1:]))) for x in p])'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media249
+          path: /tmp/source/rolling.*
