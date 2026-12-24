@@ -124,6 +124,7 @@ struct PlayerScreen: View {
         let rows=stations.filter { onlyStars ? rank[$0.id] != nil : group.isEmpty || $0.group==group }
         return onlyStars ? rows.sorted{rank[$0.id]! < rank[$1.id]!} : rows
     }
+    @State private var liveListReady=false
     @State private var programme=""
     @State private var notice=false
     @State private var noticeTask:Task<Void,Never>?
@@ -493,7 +494,7 @@ struct PlayerScreen: View {
                     LazyVStack(alignment:.leading,spacing:4){
                         ForEach(visible){station in
                             ProgrammeRow(station:station,current:station.id==channel.id,german:german,
-                                favourite:favourites.contains(station.id),tint:accent,load:guide,toggle:{
+                                favourite:favourites.contains(station.id),tint:accent,canLoad:liveListReady,load:guide,toggle:{
                                     let flag = !favourites.contains(station.id)
                                     if flag {favourites.append(station.id)} else {favourites.removeAll{$0==station.id}}
                                     mark(station.id,flag)
@@ -701,6 +702,8 @@ struct PlayerScreen: View {
                             }
                             if player.timeControlStatus == .playing {
                                 primed=true
+                                // Let the live stream start before the visible rows request logos and EPG.
+                                if channel.category == .live && !liveListReady {liveListReady=true}
                                 if stations.isEmpty && item.preferredForwardBufferDuration != 0 {item.preferredForwardBufferDuration=0}
                             }
                         }

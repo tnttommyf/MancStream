@@ -31,6 +31,7 @@ struct ProgrammeRow:View {
     let german:Bool
     let favourite:Bool
     let tint:Color
+    let canLoad:Bool
     let load:(Channel) async -> [LiveProgramme]
     let toggle:()->Void
     let choose:()->Void
@@ -43,7 +44,7 @@ struct ProgrammeRow:View {
         VStack(alignment:.leading,spacing:4){
             Button(action:choose){
                 HStack {
-                    AsyncImage(url:station.logo){$0.resizable().scaledToFit()} placeholder:{Image(systemName:"tv")}.frame(width:42,height:30)
+                    AsyncImage(url:canLoad ? station.logo:nil){$0.resizable().scaledToFit()} placeholder:{Image(systemName:"tv")}.frame(width:42,height:30)
                     Text(station.name).lineLimit(2)
                     Spacer()
                     if current{Image(systemName:"speaker.wave.2.fill")}
@@ -74,7 +75,8 @@ struct ProgrammeRow:View {
             Button(favourite ? (german ? "Aus Favoriten entfernen":"Remove from favourites"):(german ? "Zu Favoriten hinzufügen":"Add to favourites"),action:toggle)
             Button(german ? "Abbrechen":"Cancel",role:.cancel){}
         }
-        .task(id:station.id){
+        .task(id:canLoad ? station.id:nil){
+            guard canLoad else{return}
             while !Task.isCancelled {
                 let next=await load(station)
                 if Task.isCancelled{return}
