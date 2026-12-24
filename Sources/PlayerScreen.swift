@@ -215,6 +215,7 @@ struct PlayerScreen: View {
         health=StreamHealth()
         session.track(next.id)
         channel=next
+        fallbackAttempted=false
         failed=false; ready=false; retries=0; primed=false; interrupted=false
         buffering=true;lastPosition=0;issue=""
         session.tune(next.url)
@@ -568,10 +569,7 @@ struct PlayerScreen: View {
         }
         .task { await monitor() }
     }
-    private static func ppvLabel(_ label:String) -> Bool {
-        label.range(of:#"(?i)\b(?:ppv|pay[\s_-]*per[\s_-]*view)\b"#, options:.regularExpression) != nil
-    }
-    private static func ppvResume(_ position:Double, _ ranges:[(Double,Double)]) -> Double? {
+    private static func liveResume(_ position:Double, _ ranges:[(Double,Double)]) -> Double? {
         guard position.isFinite, position >= 0 else { return nil }
         var target:Double?
         for (start,end) in ranges where start.isFinite && end.isFinite && end > start {
@@ -584,17 +582,19 @@ struct PlayerScreen: View {
             weak var observedLiveItem: AVPlayerItem?
             var livePosition: Double?
             var correctedWindow = false
-            var ppv = false
+            var videoLive = false
+            var starvationStart:TimeInterval?
+            var lastStarvation:TimeInterval?
             var noPictureSince:TimeInterval?
             var triedVideoTrack=false
             var displayed=false
-            var ppvStart:TimeInterval?
+            var liveStart:TimeInterval?
             while !Task.isCancelled {
                 session.checkDeadline()
                 if let engine=session.decoder,!failed {
                     ready=engine.isReadyToPlay
                     buffering=engine.loadState != .playable
-                    if channel.category == .live && ppv {
+                    if channel.category == .live && videoLive {
                         if session.transition || (engine.playbackState == .paused && session.hasDecodedFrame) {decoderStart=Date()}
                         if session.hasDecodedFrame && session.running {
                             if !liveListReady {liveListReady=true}
@@ -602,7 +602,7 @@ struct PlayerScreen: View {
                         }
                         if engine.playbackState == .finished || session.decoderFailure != nil || Date().timeIntervalSince(decoderStart)>16 {
                             failed=true;buffering=false
-                            issue=tr("PPV: no playable video received.","PPV: Kein abspielbares Videobild empfangen.")
+                            issue=tr("Live TV: no playable video received.","Live TV: Kein abspielbares Videobild empfangen.")
                             session.stopFailedPPV(engine)
                         }
                         do {try await Task.sleep(nanoseconds:500_000_000)} catch {break}
@@ -641,7 +641,7 @@ struct PlayerScreen: View {
                 if let item=session.player.currentItem,!failed {
                     let player=session.player
                     if session.transition {
-                        ppvStart=nil;noPictureSince=nil
+                        liveStart=nil;noPictureSince=nil;starvationStart=nil;lastStarvation=nil
                         health=StreamHealth()
                         do {try await Task.sleep(nanoseconds:500_000_000)} catch {break}
                         continue
@@ -652,18 +652,20 @@ struct PlayerScreen: View {
                     if liveChannel {
                         if observedLiveItem !== item {
                             observedLiveItem = item
-                            noPictureSince=nil; triedVideoTrack=false; displayed=false; ppvStart=nil
-                            ppv = Self.ppvLabel(channel.group) || Self.ppvLabel(channel.name)
+                            noPictureSince=nil; triedVideoTrack=false; displayed=false; liveStart=nil
+                            videoLive = !["type","tvg-type"].contains { channel.meta[$0]?.lowercased() == "radio" }
+                                && (channel.group+" "+channel.name).range(of:#"(?i)\bradio\b"#,options:.regularExpression) == nil
+                            starvationStart=nil; lastStarvation=nil
                             livePosition = nil
                             correctedWindow = false
                             health = StreamHealth()
                         }
-                        if ppv && !displayed && !fallbackAttempted && scenePhase == .active &&
+                        if videoLive && !displayed && !fallbackAttempted && scenePhase == .active &&
                            (waiting || item.status == .unknown) {
                             let now=ProcessInfo.processInfo.systemUptime
-                            if ppvStart == nil {ppvStart=now}
-                        } else {ppvStart=nil}
-                        if ppv && !fallbackAttempted && !displayed {
+                            if liveStart == nil {liveStart=now}
+                        } else {liveStart=nil}
+                        if videoLive && !fallbackAttempted && !displayed {
                             let now=ProcessInfo.processInfo.systemUptime
                             if scenePhase != .active || !session.running || item.status != .readyToPlay {
                                 noPictureSince=nil
@@ -690,18 +692,35 @@ struct PlayerScreen: View {
                             if session.running && item.status == .readyToPlay { interrupted = false }
                             correctedWindow = false
                         }
-                        // For PPV a finite event may contain several separate seekable ranges.
+                        // Count separate, sustained buffer underruns only after frames were visible.
+                        // A single long wait, pause or transition must not count as repeated starvation.
+                        if videoLive && displayed && !fallbackAttempted && scenePhase == .active &&
+                           waiting && !advanced && item.isPlaybackBufferEmpty && item.status == .readyToPlay {
+                            let now=ProcessInfo.processInfo.systemUptime
+                            if starvationStart == nil {starvationStart=now}
+                            if let start=starvationStart,now-start>=1 {
+                                if let last=lastStarvation,start>last,now-last<60 {
+                                    fallbackAttempted=true; decoderStart=Date()
+                                    ready=false;buffering=true;interrupted=false
+                                    session.decode(from:0)
+                                    continue
+                                }
+                                lastStarvation=now
+                            }
+                        } else if advanced {starvationStart=nil}
+                        else if !waiting || scenePhase != .active {starvationStart=nil;lastStarvation=nil}
+                        // A finite event may contain several separate seekable ranges.
                         // Resume at the next valid time, never at the end of the event.
                         // Leave transient starvation, pauses and buffered DVR material alone.
                         if waiting, !advanced, !correctedWindow, !interrupted,
                            item.status == .readyToPlay, item.isPlaybackBufferEmpty,
                            let previous = livePosition, position == previous {
-                            if ppv {
+                            if videoLive {
                                 let ranges = item.seekableTimeRanges.map { value -> (Double,Double) in
                                     let span = value.timeRangeValue
                                     return (span.start.seconds,span.end.seconds)
                                 }
-                                if let target = Self.ppvResume(position,ranges) {
+                                if let target = Self.liveResume(position,ranges) {
                                     correctedWindow = true
                                     player.seek(to:CMTime(seconds:target,preferredTimescale:90000),
                                                 toleranceBefore:.zero,toleranceAfter:.zero,
@@ -720,15 +739,15 @@ struct PlayerScreen: View {
                     let snapshot=health.update(now:ProcessInfo.processInfo.systemUptime,position:session.position,
                         playing:session.running,waitingForData:waiting || item.status == .unknown || (liveChannel && session.running))
                     if snapshot.stable && retries>0 {retries=0}
-                    let ppvTimeout=liveChannel && ppv && ppvStart.map { ProcessInfo.processInfo.systemUptime-$0 >= 16 } == true
-                    let stalled=snapshot.stalled || ppvTimeout
+                    let liveTimeout=liveChannel && videoLive && liveStart.map { ProcessInfo.processInfo.systemUptime-$0 >= 16 } == true
+                    let stalled=snapshot.stalled || liveTimeout
                     if item.status == .failed || interrupted || stalled {
                         let failure=item.error as NSError?
                         let nested=(failure?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
                         let http=item.errorLog()?.events.last?.errorStatusCode ?? 0
                         let unsupported=[-11828,-11829,-11833,-11838].contains(failure?.code ?? 0) || nested == -12938 || failure?.code == -12938
-                        if liveChannel && ppv && !fallbackAttempted && !(400...599).contains(http) &&
-                           (unsupported || ppvTimeout || nested == -12847 || failure?.code == -12847) {
+                        if liveChannel && videoLive && !fallbackAttempted && !(400...599).contains(http) &&
+                           (unsupported || stalled || failure?.code == -11850 || nested == -12847 || failure?.code == -12847) {
                             fallbackAttempted=true; decoderStart=Date()
                             ready=false;buffering=true;interrupted=false
                             session.decode(from:0)
@@ -772,10 +791,10 @@ struct PlayerScreen: View {
                         else if status>=400 { issue="HTTP "+String(status) }
                         else if [-11828,-11829,-11833,-11838].contains(error?.code ?? 0) { issue=tr("AVPlayer cannot open this format or codec.","AVPlayer kann dieses Format oder diesen Codec nicht öffnen.") }
                         else { issue=tr("Playback interrupted","Wiedergabe unterbrochen")+" · AVPlayer "+String(code ?? status) }
-                        if liveChannel && ppv && [404,410].contains(status) {
-                            issue=tr("PPV currently unavailable.","PPV derzeit nicht verfügbar.")+" (HTTP "+String(status)+")"
+                        if liveChannel && videoLive && [404,410].contains(status) {
+                            issue=tr("Live TV currently unavailable.","Live TV derzeit nicht verfügbar.")+" (HTTP "+String(status)+")"
                         }
-                        if !(liveChannel && ppv && (status==410 || retries>=2)) && !episodeFormat && retries<StreamHealth.delays.count && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
+                        if !(liveChannel && videoLive && (status==410 || retries>=2)) && !episodeFormat && retries<StreamHealth.delays.count && ![401,403,404,415].contains(status) && ![-11828,-11833].contains(error?.code ?? 0) {
                             let delay=StreamHealth.delays[retries]
                             PlaybackSession.log.notice("Retry after \(delay,privacy:.public)s HTTP \(status,privacy:.public) AV \(code ?? 0,privacy:.public)")
                             retries+=1
@@ -799,7 +818,7 @@ struct PlayerScreen: View {
                             }
                         } else {
                             failed=true
-                            if liveChannel && ppv {
+                            if liveChannel && videoLive {
                                 buffering=false
                                 player.pause()
                             }
