@@ -152,7 +152,7 @@ function rankedSearch(xs,q,kind){
   const needle=catalogueKey(q)
   if(!needle)return []
   const terms=needle.split(' ')
-  // Only accept a transposition on a whole title, never on a metadata word.
+  // Only accept a transposition on a title word, never on a metadata word.
   const swaps=new Set()
   if(terms.length===1&&needle.length>=4&&needle.length<=64){
     for(let i=1;i<needle.length;i++)
@@ -192,7 +192,7 @@ function rankedSearch(xs,q,kind){
         .some(v=>v&&searchKey(v).includes(needle)))rank=4
       if(rank<0&&needle.length>=5&&[x.meta.plot,local?.plot].some(v=>v&&(' '+searchKey(v)+' ').includes(' '+needle+' ')))rank=5
       if(rank<0&&x.year&&terms.includes(x.year)&&terms.every(term=>term===x.year||name.includes(term)))rank=4
-      if(rank<0&&swaps.has(name))rank=6
+      if(rank<0&&swaps.size&&name.split(" ").some(word=>swaps.has(word)))rank=6
     }
     if(rank>=0)buckets[rank].push(x)
   }
