@@ -1,0 +1,37 @@
+name: Live report privacy check
+on:
+  push:
+    branches: [delivery/checkLive245]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cat >/tmp/TestReport.swift <<'SWIFT'
+          import AVFoundation
+          @main struct Probe {
+              @MainActor static func main() async {
+                  let p = AVPlayer(url:URL(fileURLWithPath:"/tmp/DUMMY_SECRET/PRIVATE_STATION.m3u8"))
+                  let trace = LiveTrace.shared
+                  trace.sample(p,.open)
+                  trace.sample(p,.tick,list:true)
+                  NotificationCenter.default.post(name:AVPlayerItem.playbackStalledNotification,object:p.currentItem)
+                  try? await Task.sleep(nanoseconds:200000000)
+                  trace.sample(p,.retry,stalled:true)
+                  p.replaceCurrentItem(with:AVPlayerItem(url:URL(fileURLWithPath:"/tmp/DUMMY_NEW")))
+                  trace.sample(p,.tick)
+                  let text = String(decoding:trace.export(),as:UTF8.self)
+                  precondition(!text.contains("DUMMY") && !text.contains("PRIVATE") && !text.contains("/tmp"))
+                  precondition(text.contains(" stall 1 ") && text.contains(" retry 1 ") && text.contains(" tick 2 "))
+                  precondition(text.split(separator:"\n").dropFirst(2).allSatisfy{$0.split(separator:" ").count == 23})
+                  trace.sample(p,.open)
+                  precondition(!String(decoding:trace.export(),as:UTF8.self).contains(" retry "))
+                  print("PASS synthetic stall, retry, replacement, numeric schema, privacy, reset")
+              }
+          }
+          SWIFT
+          swiftc -target "$(uname -m)-apple-macosx14.0" Sources/TemporaryLiveReport.swift /tmp/TestReport.swift -o /tmp/probe
+          /tmp/probe
