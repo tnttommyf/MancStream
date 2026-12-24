@@ -1073,13 +1073,25 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     private android.media.MediaPlayer platform;
     private RangeMedia alternateData;
-    private boolean prepared,platformTried,wantPlay;
+    private boolean prepared,platformTried,wantPlay,ppvPlatform;
     private long resumeMs;
 
     private void closePlatform(){
         android.media.MediaPlayer old=platform;
         RangeMedia data=alternateData;
         platform=null;alternateData=null;prepared=false;
+        // The channel may already have changed. Use the identity of this fallback.
+        boolean closingPPV=ppvPlatform;
+        ppvPlatform=false;
+        if(closingPPV && data!=null){
+            if(old!=null)old.setDisplay(null);
+            // OkHttp can drain the HTTP body in close(). Never do this on the UI thread.
+            new Thread(()->{
+                try{data.close();}
+                finally{if(old!=null)runOnUiThread(old::release);}
+            },"PPV-close").start();
+            return;
+        }
         if(data!=null)data.close();
         if(old!=null)old.release();
     }
@@ -1148,6 +1160,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private void startPlatform(){
         final int ticket=++mediaGeneration;
         platformTried=true;
+        ppvPlatform=ppvLive();
         resumeMs=position();wantPlay=player.getPlayWhenReady();
         player.stop();surface.setPlayer(null);
         bufferingAt=SystemClock.elapsedRealtime();
