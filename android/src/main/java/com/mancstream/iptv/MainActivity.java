@@ -1540,9 +1540,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 status=((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)e).responseCode;
             if(e instanceof androidx.media3.datasource.HttpDataSource.CleartextNotPermittedException)network="cleartext";
         }
+        final boolean expiredLiveWindow=!stations.isEmpty() && error!=null && error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW;
         boolean permanent=status==401||status==403||status==404||"cleartext".equals(network)||"tls".equals(network);
         JSONObject provider=sources.optJSONObject(selected);
-        if(!alternateTried&&provider!=null&&"provider".equals(provider.optString("kind"))&&
+        if(!expiredLiveWindow&&!alternateTried&&provider!=null&&"provider".equals(provider.optString("kind"))&&
            status!=401&&status!=403&&(network.equals("network")||network.equals("dns"))&&current.startsWith("xc-")){
             alternateTried=true;
             String id=current,old=streams.get(id);
@@ -1581,7 +1582,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             handler.postDelayed(()->{
                 if(player==null||token!=mediaGeneration||player.isPlaying()||player.getPlaybackState()==Player.STATE_READY)return;
                 if(deadline>0&&deadline<=System.currentTimeMillis()){checkClock();return;}
-                if(player.getPlaybackState()==Player.STATE_ENDED)player.seekToDefaultPosition();
+                // Retrying a stale segment at the same timestamp cannot rejoin a sliding live window.
+                if(player.getPlaybackState()==Player.STATE_ENDED || expiredLiveWindow)
+                    player.seekToDefaultPosition();
                 player.prepare();player.play();
             },delay);
             return;

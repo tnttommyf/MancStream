@@ -567,6 +567,9 @@ struct PlayerScreen: View {
         .task { await monitor() }
     }
     private func monitor() async {
+            weak var observedLiveItem: AVPlayerItem?
+            var livePosition: Double?
+            var correctedWindow = false
             while !Task.isCancelled {
                 session.checkDeadline()
                 if let engine=session.decoder,!failed {
@@ -609,15 +612,38 @@ struct PlayerScreen: View {
                         do {try await Task.sleep(nanoseconds:500_000_000)} catch {break}
                         continue
                     }
-                    if channel.category == .live && interrupted && session.running && item.status == .readyToPlay {
-                        interrupted=false
-                    }
-                    if channel.category == .live, player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
-                       session.position.isFinite, session.position > lastPosition {
-                        lastPosition=session.position; health=StreamHealth()
+                    let liveChannel = channel.category == .live
+                    let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                    let position = session.position
+                    if liveChannel {
+                        if observedLiveItem !== item {
+                            observedLiveItem = item
+                            livePosition = nil
+                            correctedWindow = false
+                            health = StreamHealth()
+                        }
+                        // A playing status alone is not evidence that the media clock recovered.
+                        let advanced = position.isFinite && livePosition.map { position > $0 } == true
+                        if advanced {
+                            if waiting { health = StreamHealth() }
+                            if session.running && item.status == .readyToPlay { interrupted = false }
+                            correctedWindow = false
+                        }
+                        // Only recover an expired sliding window after playback actually started.
+                        // Leave transient starvation, pauses and buffered DVR material alone.
+                        if waiting, !advanced, !correctedWindow, !interrupted,
+                           item.status == .readyToPlay, item.isPlaybackBufferEmpty,
+                           let previous = livePosition, previous > 0, position == previous,
+                           let window = item.seekableTimeRanges.first?.timeRangeValue,
+                           window.start.seconds.isFinite, window.start.seconds > position,
+                           window.duration.seconds.isFinite, window.duration.seconds > 0 {
+                            correctedWindow = true
+                            player.seek(to: .positiveInfinity, completionHandler: { _ in })
+                        }
+                        if position.isFinite { livePosition = position }
                     }
                     let snapshot=health.update(now:ProcessInfo.processInfo.systemUptime,position:session.position,
-                        playing:session.running,waitingForData:player.timeControlStatus == .waitingToPlayAtSpecifiedRate || item.status == .unknown)
+                        playing:session.running,waitingForData:waiting || item.status == .unknown || (liveChannel && session.running))
                     if snapshot.stable && retries>0 {retries=0}
                     let stalled=snapshot.stalled
                     if item.status == .failed || interrupted || stalled {
@@ -674,12 +700,12 @@ struct PlayerScreen: View {
                             if !session.expired && player.currentItem === item {
                                 // A short recovery or PiP handoff can finish during backoff.
                                 if channel.category == .live && item.status == .readyToPlay &&
-                                    (session.running || (beforeRetry.isFinite && session.position > beforeRetry)) {
+                                    beforeRetry.isFinite && session.position > beforeRetry {
                                     interrupted=false
                                     retries=max(0,retries-1)
                                     continue
                                 }
-                                if session.transition || (item.status == .readyToPlay && !interrupted && player.timeControlStatus != .waitingToPlayAtSpecifiedRate) {
+                                if session.transition || (item.status == .readyToPlay && !interrupted && player.timeControlStatus != .waitingToPlayAtSpecifiedRate && !(liveChannel && stalled && session.running)) {
                                     retries=max(0,retries-1);continue
                                 }
                                 interrupted=false;primed=false
