@@ -1,0 +1,135 @@
+name: Live playback tests
+on:
+  push:
+    branches: [delivery/longD249]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  device:
+
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [channel,transport.ts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: media249
+          run-id: 51667659706
+          github-token: ${{ github.token }}
+          path: Tests/Media/
+      - shell: python
+        run: |
+          p="Tests/samples.py"
+          data=open(p).read().replace("        path=files.get","        if self.path=='/channel':self.path='/rolling.m3u8'\n        if self.path=='/transport.ts':\n            self.send_response(200)\n            self.send_header('Content-Type','video/mp2t')\n            self.end_headers()\n            if self.command=='HEAD':return\n            start=time.monotonic()\n            with files['rolling.ts'].open('rb') as f:\n                for line in files['rolling.m3u8'].read_text().splitlines():\n                    if line.startswith('#EXTINF:'):dt=float(line[8:].strip(','))\n                    if line.startswith('#EXT-X-BYTERANGE:'):\n                        size=int(line.split(':')[1].split('@')[0])\n                        for k in range(10):\n                            self.wfile.write(f.read(size*(k+1)//10-size*k//10))\n                            start+=dt/10\n                            time.sleep(max(0,start-time.monotonic()))\n            return\n"+"        path=files.get")
+          open(p,"w").write(data)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Enable emulator with the release network policy
+        run: |
+          cat >android/src/androidTest/java/com/mancstream/iptv/Auto243Test.java <<'END'
+          package com.mancstream.iptv;
+
+          import androidx.test.core.app.ActivityScenario;
+          import androidx.media3.common.Player;
+          import androidx.media3.exoplayer.ExoPlayer;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+          import org.json.JSONObject;
+          import org.junit.Test;
+          import static org.junit.Assert.*;
+
+          public class Auto243Test {
+              private static void waitFor(java.util.function.BooleanSupplier check) throws Exception {
+                  android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                  java.util.concurrent.atomic.AtomicBoolean ok=new java.util.concurrent.atomic.AtomicBoolean();
+                  for(int i=0;i<200;i++){
+                      inst.runOnMainSync(()->ok.set(check.getAsBoolean()));
+                      if(ok.get())return;
+                      Thread.sleep(100);
+                  }
+                  fail("Video state did not settle");
+              }
+              @Test public void automaticPipAndWake() throws Exception {
+                  try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+                      android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                      MainActivity[] ref=new MainActivity[1];
+                      app.onActivity(a->ref[0]=a);
+                      MainActivity a=ref[0];
+                      Thread.sleep(5000);
+                      app.onActivity(v->{try{v.selected="local";v.sources.put("local",new JSONObject().put("name","Fixture").put("kind","provider").put("allowHTTP",true));}catch(Exception e){throw new AssertionError(e);}});
+                      { int i=3;
+                          final int n=i;
+                          app.onActivity(v->{try{
+                              String id="sample"+n;
+                              JSONObject row=new JSONObject().put("id",id).put("name","Fixture").put("group","DE Live HD").put("kind",n==3?"live":"series").put("meta",new JSONObject());
+                              for(int k=0;k<200;k++){JSONObject extra=new JSONObject(row.toString()).put("id","station"+k);v.items.put(extra);v.byId.put("station"+k,extra);}v.items.put(row);v.byId.put(id,row);
+                              v.streams.put(id,"http://127.0.0.1:8080/"+"${{ matrix.path }}");
+                              v.play(id,0,false,new JSONObject());
+                          }catch(Exception e){throw new AssertionError(e);}});
+                          long start=android.os.SystemClock.elapsedRealtime(),last=start,first=0,frames=0,audio=0,max=0,wait=0,gaps=0,prev=start;
+                          long[] x=new long[5];
+                          while(true){
+                              Thread.sleep(250);
+                              app.onActivity(v->{
+                                  if(v.player==null)return;
+                                  androidx.media3.exoplayer.DecoderCounters c=v.player.getVideoDecoderCounters();androidx.media3.exoplayer.DecoderCounters d=v.player.getAudioDecoderCounters();
+                                  x[0]=c==null?0:c.renderedOutputBufferCount;x[1]=d==null?0:d.renderedOutputBufferCount;
+                                  x[2]=v.player.isPlaying()?1:0;x[3]=c==null?0:c.droppedBufferCount;
+                                  x[4]=v.player.getPlayerError()==null?0:v.player.getPlayerError().errorCode;
+                              });
+                              long now=android.os.SystemClock.elapsedRealtime();
+                              if(first==0){if(x[0]>0){first=last=now;}else if(now-start>45000)break;}
+                              if(first>0){
+                                  max=Math.max(max,now-last);
+                                  if(x[0]!=frames){if(now-last>=1000)gaps++;last=now;}
+                                  if(x[2]==0)wait+=now-prev;
+                                  if(now-first>=1802*1000)break;
+                              }
+                              prev=now;frames=x[0];audio=x[1];
+                          }
+                          android.util.Log.i("M248","SYNC_METRIC ${{ matrix.path }} startup_ms "+(first-start)+" ms "+(prev-first)+" maxGap "+max+" gaps "+gaps+" wait_ms "+wait+" frames audio playing dropped error "+java.util.Arrays.toString(x));
+                          assertTrue(first>0&&audio>0&&max<2000);
+                      }
+                  }
+              }
+          }
+          END
+          sudo chmod 666 /dev/kvm
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }; mavenCentral()|g' android/settings.gradle
+          gradle -p android assembleDebug assembleDebugAndroidTest
+          gradle -p android --stop
+          sed '/^timeout/,$d' Scripts/android-playback-test.sh > /tmp/verify.sh
+          cat >> /tmp/verify.sh <<'END'
+          adb install -r $(find android/build/outputs/apk/debug -name '*.apk'|head -1)
+          adb install -r $(find android/build/outputs/apk/androidTest/debug -name '*.apk'|head -1)
+          adb shell wm size 720x1480
+          adb shell wm density 300
+          timeout 2300 adb shell am instrument -w -e class com.mancstream.iptv.Auto243Test com.mancstream.iptv.test/androidx.test.runner.AndroidJUnitRunner |tee /tmp/tests239
+          adb logcat -d -s M248:I
+          grep -F 'OK (1 test)' /tmp/tests239
+          END
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -Vulkan
+          ram-size: 2304M
+          disk-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 300
+          script: bash /tmp/verify.sh
+      - if: failure()
+        run: cat android/build/outputs/androidTest-results/connected/debug/*/TEST-*.xml | head -70
+
+
