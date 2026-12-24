@@ -1,0 +1,204 @@
+name: Live playback tests
+on:
+  push:
+    branches: [delivery/audio248]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          ffmpeg -loglevel error -i Tests/Media/rolling.ts -map 0:a:0 -c copy -t 45 -movflags faststart /tmp/audioonly.m4a
+      - uses: actions/upload-artifact@v4
+        with:
+          name: no-video
+          path: /tmp/audioonly.m4a
+  simulator:
+    needs: fixture
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [list]
+        revision: [corrected]
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: no-video
+          path: Tests/Media/
+      - run: |
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o /tmp/xcodegen.zip
+          echo "a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  /tmp/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q /tmp/xcodegen.zip -d /tmp/xgen
+          dirname "$(find /tmp/xgen -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
+      - name: Exercise internal decoder against range server
+        run: |
+          # Match the simulator to the selected SDK. iOS 18.5 simulator lacks the Swift WebKit overlay.
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
+          export SDK=$(xcrun --sdk iphonesimulator --show-sdk-version | tr . -)
+          duration=60
+
+          cat >Tests/DecoderTests.swift <<'END'
+          import SwiftUI
+          import AVFoundation
+          import XCTest
+          @testable import MediaHost
+          final class DecoderTests:XCTestCase {
+              @MainActor func testAudioOnly() async throws {
+                  let window=try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap{($0 as? UIWindowScene)?.windows.first}.first)
+                  let channel=Channel(name:"PPV 01",group:"DE PPV",url:URL(string:"http://127.0.0.1:8080/audioonly.m4a")!,logo:nil)
+                  let host=UIHostingController(rootView:PlayerScreen(channel:channel,stations:[channel]))
+                  window.rootViewController=host
+                  window.makeKeyAndVisible()
+                  try await Task.sleep(nanoseconds:30_000_000_000)
+                  XCTAssertTrue(window.rootViewController === host)
+                  let session=try XCTUnwrap(SleepClock.shared.active)
+                  XCTAssertFalse(session.running)
+                  XCTAssertNil(session.decoder)
+                  XCTAssertNil(session.player.currentItem)
+                  print("SYNC_METRIC audio-only fallback stopped safely")
+                  session.close()
+                  window.rootViewController=UIViewController()
+              }
+          }
+          END
+          sed -i '' "s/TEST_LENGTH/$duration/" Tests/DecoderTests.swift
+          sed -i '' 's|      - Tests/Host.swift|      - Tests/Host.swift\
+                - Sources/LiveRows.swift\
+                - Sources/LiveControls.swift\
+                - Sources/TrackPicker.swift\
+                - Sources/PlayerScreen.swift|' Tests/simulator.yml
+          cat Tests/simulator.yml >>project.yml
+          xcodegen generate
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys,os; rows=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(rows,key=lambda k:k.endswith("iOS-"+os.environ["SDK"]),reverse=True) if "iOS-26" in k for d in rows[k] if d["name"].startswith("iPhone")))')
+          sed -i '' 's/def log_message(self,\*args):pass/def log_message(self,*args):print(time.monotonic(),self.path,args,flush=True)/' Tests/samples.py
+          python3 Tests/samples.py >/tmp/requests243 2>&1 &
+          trap 'kill $!;head -18 /tmp/requests243;tail -6 /tmp/requests243' EXIT
+          set -o pipefail
+          xcodebuild -project MancStream.xcodeproj -scheme DecoderCheck -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test | tee /tmp/playback.log
+          grep 'SYNC_METRIC' /tmp/playback.log | while read -r line; do echo "::notice::$line"; done
+
+
+
+
+  device:
+    needs: fixture
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: no-video
+          path: Tests/Media/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Enable emulator with the release network policy
+        run: |
+          cat >android/src/androidTest/java/com/mancstream/iptv/Auto243Test.java <<'END'
+          package com.mancstream.iptv;
+
+          import androidx.test.core.app.ActivityScenario;
+          import androidx.media3.common.Player;
+          import androidx.media3.exoplayer.ExoPlayer;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+          import org.json.JSONObject;
+          import org.junit.Test;
+          import static org.junit.Assert.*;
+
+          public class Auto243Test {
+              private static void waitFor(java.util.function.BooleanSupplier check) throws Exception {
+                  android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                  java.util.concurrent.atomic.AtomicBoolean ok=new java.util.concurrent.atomic.AtomicBoolean();
+                  for(int i=0;i<200;i++){
+                      inst.runOnMainSync(()->ok.set(check.getAsBoolean()));
+                      if(ok.get())return;
+                      Thread.sleep(100);
+                  }
+                  fail("Video state did not settle");
+              }
+              @Test public void automaticPipAndWake() throws Exception {
+                  try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+                      android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                      MainActivity[] ref=new MainActivity[1];
+                      app.onActivity(a->ref[0]=a);
+                      MainActivity a=ref[0];
+                      Thread.sleep(5000);
+                      app.onActivity(v->{try{v.selected="local";v.sources.put("local",new JSONObject().put("name","Fixture").put("kind","provider").put("allowHTTP",true));}catch(Exception e){throw new AssertionError(e);}});
+                      for(int i=3;i<4;i++){
+                          final int n=i;
+                          app.onActivity(v->{try{
+                              String id="sample"+n;
+                              JSONObject row=new JSONObject().put("id",id).put("name","Fixture").put("group","DE PPV | LIVE EVENT").put("kind",n==3?"live":"series").put("meta",new JSONObject());
+                              for(int k=0;k<200;k++){JSONObject extra=new JSONObject(row.toString()).put("id","station"+k);v.items.put(extra);v.byId.put("station"+k,extra);}v.items.put(row);v.byId.put(id,row);
+                              v.streams.put(id,"http://127.0.0.1:8080/"+(n==3?"audioonly.m4a":"sync.mp4"));
+                              v.play(id,0,false,new JSONObject());
+                          }catch(Exception e){throw new AssertionError(e);}});
+                          waitFor(()->a.player!=null&&a.player.isPlaying());
+                          if(n==3)break;
+                          Thread.sleep(1500);
+                          app.onActivity(v->v.player.pause());
+                          Thread.sleep(1200);
+                          app.onActivity(v->v.player.play());
+                          for(int j=0;j<180&&a.player!=null;j++)Thread.sleep(1000);
+                          waitFor(()->a.player==null);
+                      }
+                      ExoPlayer original=a.player;
+                      Thread.sleep(31000);
+                      app.onActivity(v->{
+                          assertSame(original,v.player);
+                          assertFalse(v.isFinishing());
+                          assertFalse(original.isPlaying());
+                          android.util.Log.i("M248","audio-only PPV contained");
+                          v.stopVideo(false);
+                      });
+                  }
+              }
+          }
+          END
+          sudo chmod 666 /dev/kvm
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }; mavenCentral()|g' android/settings.gradle
+          gradle -p android assembleDebug assembleDebugAndroidTest
+          gradle -p android --stop
+          sed '/^timeout/,$d' Scripts/android-playback-test.sh > /tmp/verify.sh
+          cat >> /tmp/verify.sh <<'END'
+          adb install -r $(find android/build/outputs/apk/debug -name '*.apk'|head -1)
+          adb install -r $(find android/build/outputs/apk/androidTest/debug -name '*.apk'|head -1)
+          adb shell wm size 720x1480
+          adb shell wm density 300
+          timeout 2300 adb shell am instrument -w -e class com.mancstream.iptv.Auto243Test com.mancstream.iptv.test/androidx.test.runner.AndroidJUnitRunner |tee /tmp/tests239
+          adb logcat -d -s M248:I
+          grep -F 'OK (1 test)' /tmp/tests239
+          END
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -Vulkan
+          ram-size: 2304M
+          disk-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 300
+          script: bash /tmp/verify.sh
+      - if: failure()
+        run: cat android/build/outputs/androidTest-results/connected/debug/*/TEST-*.xml | head -70
+
+
