@@ -126,17 +126,62 @@ if(typeof module!=='undefined')Object.assign(module.exports,{presentation,matchi
 function searchKey(value){
   return fold(value).replace(/[’'‘]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
 }
+// Keep search-only aliases separate from captions, playlist identity and Watch Together.
+function catalogueTitles(meta){
+  const titles=[]
+  function append(v){
+    if(typeof v==='string'&&v.trim())titles.push(searchKey(v))
+    else if(Array.isArray(v))v.forEach(append)
+    else if(v&&typeof v==='object'){
+      if(v.title||v.name)append(v.title||v.name)
+      else Object.values(v).forEach(append)
+    }
+  }
+  for(const field of Object.keys(meta)){
+    const key=field.toLowerCase().replace(/[-_]/g,'')
+    if(/^(?:(?:original|alternative|alternate|alt|localized|localised|translated|local|display|tvg)?(?:titles?|names?)|aliases|aka|(?:title|name)(?:de|en|fr))$/.test(key))
+      append(meta[field])
+  }
+  return titles
+}
 function rankedSearch(xs,q,kind){
   const needle=searchKey(q)
   if(!needle)return []
-  const loose=matcher(needle),compact=needle.replaceAll(' ','')
-  const buckets=[[],[],[],[],[],[]]
+  const terms=needle.split(' ')
+  const loose=terms.length===1?matcher(needle):x=>terms.every(term=>x.search.includes(term))
+  const compact=terms.join('')
+  const buckets=[[],[],[],[],[],[],[]]
+  const cached=new Map()
+  if(typeof state!=='undefined'&&state.mediaInfo){
+    for(const [key,entry] of Object.entries(state.mediaInfo)){
+      try{
+        const [source,id,title,year]=JSON.parse(key)
+        if(source===lib.selected)cached.set(id,{title,year,data:entry.data})
+      }catch{}
+    }
+  }
   for(const x of xs){
     if(kind&&x.kind!==kind)continue
     const name=x.searchTitle
-    const rank=name===needle?0:x.compact===compact?1:name.startsWith(needle)?2:
-      name.includes(needle)||x.compact.includes(compact)||
-      (x.kind==='live'&&searchKey(x.name).replaceAll(' ','').includes(compact))?3:x.search.includes(needle)?4:loose(x)?5:-1
+    let rank=name===needle?0:x.compact===compact?1:name.startsWith(needle)?2:
+      name.includes(needle)||x.compact.includes(compact)?3:-1
+    if(rank!==0){
+      const entry=cached.get(x.id)
+      const local=entry&&entry.title===x.title&&entry.year===x.year?entry.data:null
+      const aliases=catalogueTitles(x.meta)
+      if(local)aliases.push(...catalogueTitles(local))
+      for(const alt of aliases){
+        const flat=alt.replaceAll(' ','')
+        const r=alt===needle||flat===compact?1:alt.startsWith(needle)?2:flat.includes(compact)?3:-1
+        if(r>=0&&(rank<0||r<rank))rank=r
+      }
+      if(rank<0&&x.name!==x.title&&searchKey(x.name).replaceAll(' ','').includes(compact))rank=3
+      if(rank<0&&x.search.includes(needle))rank=4
+      if(rank<0&&[x.meta.genre,x.meta.cast,x.meta.director,local?.genre,local?.cast,local?.director]
+        .some(v=>v&&searchKey(v).includes(needle)))rank=4
+      if(rank<0&&needle.length>=5&&[x.meta.plot,local?.plot].some(v=>v&&(' '+searchKey(v)+' ').includes(' '+needle+' ')))rank=5
+      if(rank<0&&loose(x))rank=6
+    }
     if(rank>=0)buckets[rank].push(x)
   }
   return buckets.flat()

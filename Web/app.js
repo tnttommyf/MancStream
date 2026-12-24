@@ -171,7 +171,7 @@ function grid(xs){
 }
 function shelf(title,xs,category=false,resume=false,searchResults=false){
   if(!xs.length)return ''
-  return '<div class="line"><h2>'+esc(title)+(searchResults?' ('+xs.length+')':'')+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>category&&xs[0].kind==='live'?play(xs[0]):go('list',{title,resume,searchResults,grouped:!searchResults&&!!xs[0].badge,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+(searchResults&&xs[0].kind==='live'?xs:xs.slice(0,16)).map(x=>tile(x,resume)).join('')+'</div>'
+  return '<div class="line"><h2>'+esc(title)+(searchResults?' ('+xs.length+')':'')+'</h2>'+button((category?xs.length:t('View All','Alle anzeigen'))+' ›',()=>category&&xs[0].kind==='live'?play(xs[0]):go('list',{title,resume,searchResults,searchKind:category?xs[0].kind:null,grouped:!searchResults&&!!xs[0].badge,ids:xs.map(x=>x.id)}),'link')+'</div><div class="row">'+(searchResults&&xs[0].kind==='live'?xs:xs.slice(0,16)).map(x=>tile(x,resume)).join('')+'</div>'
 }
 function picker(){
   return '<div class="line">'+(lib.sources.length?'<select id="playlist">'+lib.sources.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===lib.selected?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>'+button('↻',()=>send('update',lib.selected)):button(t('Add playlist','Playlist hinzufügen'),()=>go('settings',0),'wide metal'))+button('＋',()=>go('settings',0))+'</div>'
@@ -194,7 +194,7 @@ function home(){
     favourites()+'</div>'
 }
 function search(xs,title=''){
-  const results=filter?rankedSearch(xs,filter):xs
+  const results=filter?(param?.searchKind?rankedSearch(items,filter,param.searchKind):rankedSearch(xs,filter)):xs
   const heading=title?'<h1>'+esc(title)+(param.searchResults?' ('+results.length+')':'')+'</h1>':''
   return heading+'<input id="query" type="search" placeholder="'+t('Search','Suche')+'" value="'+esc(filter)+'">'+grid(results)
 }
@@ -303,6 +303,9 @@ function content(){
   }
 }
 function draw(){
+  const oldSearch=main.querySelector('#results')
+  const queryScope=JSON.stringify([lib.selected,page,page==='kind'?param:null])
+  const keepQuery=oldSearch?.dataset.scope===queryScope?main.querySelector('#query')?.value:''
   if(socket&&!inWatch())disconnect()
   if(room?.pending&&!room.local&&loadedSeries.has(room.pending))queueMicrotask(resolveGuest)
   actions=[]
@@ -319,6 +322,11 @@ function draw(){
     const dest=['Home','watch','suggest','menu'][i]
     return button(icon(dest.toLowerCase())+s,()=>go(dest,null,true),page===dest?'on':'')
   }).join('')
+  const searchResults=main.querySelector('#results')
+  if(searchResults){
+    searchResults.dataset.scope=queryScope
+    if(keepQuery){main.querySelector('#query').value=keepQuery;searchNow(keepQuery.trim())}
+  }
   if(page==='shelf'||libraryBounds)positionLibrary()
 }
 document.addEventListener('change',e=>{
