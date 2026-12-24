@@ -127,25 +127,29 @@ function searchKey(value){
   return fold(value).replace(/[’'‘]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
 }
 // Keep search-only aliases separate from captions, playlist identity and Watch Together.
+function catalogueKey(value){
+  return searchKey(String(value??'').replace(/[！-～]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xfee0)))
+}
 function catalogueTitles(meta){
   const titles=[]
   function append(v){
-    if(typeof v==='string'&&v.trim())titles.push(searchKey(v))
+    if(typeof v==='string'&&v.trim())titles.push(catalogueKey(v))
     else if(Array.isArray(v))v.forEach(append)
     else if(v&&typeof v==='object'){
-      if(v.title||v.name)append(v.title||v.name)
+      if(v.title||v.name){append(v.title);append(v.name)}
       else Object.values(v).forEach(append)
     }
   }
   for(const field of Object.keys(meta)){
     const key=field.toLowerCase().replace(/[-_]/g,'')
-    if(/^(?:(?:original|alternative|alternate|alt|localized|localised|translated|local|display|tvg)?(?:titles?|names?)|aliases|aka|(?:title|name)(?:de|en|fr))$/.test(key))
+    if(/^(?:(?:original|alternative|alternate|alt|localized|localised|translated|local|display|tvg)?(?:titles?|names?)|aliases|aka|(?:title|name)(?:de|en|fr))$/.test(key)||
+       /^(?:title|name)[_.-][a-z]{2}(?:[_.-][a-z]{4})?(?:[_.-](?:[a-z]{2}|[0-9]{3}))?$/i.test(field)&&key!=='titleid'&&key!=='nameid')
       append(meta[field])
   }
   return titles
 }
 function rankedSearch(xs,q,kind){
-  const needle=searchKey(q)
+  const needle=catalogueKey(q)
   if(!needle)return []
   const terms=needle.split(' ')
   const loose=terms.length===1?matcher(needle):x=>terms.every(term=>x.search.includes(term))
@@ -169,13 +173,14 @@ function rankedSearch(xs,q,kind){
       const entry=cached.get(x.id)
       const local=entry&&entry.title===x.title&&entry.year===x.year?entry.data:null
       const aliases=catalogueTitles(x.meta)
+      if(/[！-～]/.test(x.title))aliases.push(catalogueKey(x.title))
       if(local)aliases.push(...catalogueTitles(local))
       for(const alt of aliases){
         const flat=alt.replaceAll(' ','')
-        const r=alt===needle||flat===compact?1:alt.startsWith(needle)?2:flat.includes(compact)?3:-1
+        const r=alt===needle||flat===compact?1:alt.startsWith(needle)?2:flat.includes(compact)?3:terms.length>1&&terms.every(term=>alt.includes(term))?6:-1
         if(r>=0&&(rank<0||r<rank))rank=r
       }
-      if(rank<0&&x.name!==x.title&&searchKey(x.name).replaceAll(' ','').includes(compact))rank=3
+      if(rank<0&&x.name!==x.title&&catalogueKey(x.name).replaceAll(' ','').includes(compact))rank=3
       if(rank<0&&x.search.includes(needle))rank=4
       if(rank<0&&[x.meta.genre,x.meta.cast,x.meta.director,local?.genre,local?.cast,local?.director]
         .some(v=>v&&searchKey(v).includes(needle)))rank=4
