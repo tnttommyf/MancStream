@@ -342,6 +342,10 @@ struct PlayerScreen: View {
             }
         }
     }
+    @GestureState private var brightnessOrigin:CGFloat?
+    private static func swipeBrightness(_ initial:CGFloat,_ dy:CGFloat)->CGFloat {
+        min(1,max(0,initial-dy/250))
+    }
     private var video: some View {
         PlaybackViewport(expanded:expanded) {
             if let engine=session.decoder {
@@ -360,16 +364,22 @@ struct PlayerScreen: View {
             .simultaneousGesture(SpatialTapGesture(count:2).onEnded { event in
                 if !locked { expanded.toggle();drawer=false;reveal() }
             })
-            .simultaneousGesture(DragGesture(minimumDistance:25).onEnded { event in
+            .simultaneousGesture(DragGesture(minimumDistance:25)
+                .updating($brightnessOrigin) { event,origin,_ in
+                    guard !locked,event.startLocation.x<UIScreen.main.bounds.width/2,
+                          abs(event.translation.height)>=abs(event.translation.width) else {return}
+                    let initial=origin ?? UIScreen.main.brightness
+                    origin=initial
+                    UIScreen.main.brightness=Self.swipeBrightness(initial,event.translation.height)
+                }
+                .onEnded { event in
                 guard !locked else { return }
                 let delta = event.translation
                 if abs(delta.width) > abs(delta.height) {
                     if abs(delta.width)>90 && abs(delta.width)>2*abs(delta.height) && event.startLocation.y>32 && event.startLocation.y<UIScreen.main.bounds.width*0.42 {
                         step(delta.width < 0 ? 1 : -1)
                     }
-                } else if event.startLocation.x < UIScreen.main.bounds.width/2 {
-                    UIScreen.main.brightness = min(1,max(0.02,UIScreen.main.brightness-delta.height/250))
-                } else {
+                } else if event.startLocation.x >= UIScreen.main.bounds.width/2 {
                     let volume=session.decoder?.playbackVolume ?? session.player.volume
                     let next=min(1,max(0,volume-Float(delta.height/250)))
                     if let engine=session.decoder {engine.playbackVolume=next}else{session.player.volume=next}

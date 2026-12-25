@@ -729,10 +729,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
                 if(a==null||player==null)return false;
                 if(Math.abs(a.getX()-b.getX())>Math.abs(a.getY()-b.getY()))return false;
                 float shift=(a.getY()-b.getY())/view.getHeight();
-                if(Math.abs(shift)<.04)return false;
+                if(a.getX()>=view.getWidth()/2 && Math.abs(shift)<.04)return false;
                 if(a.getX()<view.getWidth()/2){
                     WindowManager.LayoutParams w=getWindow().getAttributes();
-                    w.screenBrightness=Math.max(.02f,Math.min(1,initialLight+shift));getWindow().setAttributes(w);
+                    w.screenBrightness=Math.max(0f,Math.min(1,initialLight+shift));getWindow().setAttributes(w);
                 }else player.setVolume(Math.max(0,Math.min(1,initialVolume+shift)));
                 return true;
             }
