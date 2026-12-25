@@ -130,6 +130,8 @@ struct PlayerScreen: View {
     @State private var programme=""
     @State private var notice=false
     @State private var noticeTask:Task<Void,Never>?
+    @State private var liveEndError:NSError?
+    @State private var liveErrorItem:ObjectIdentifier?
     @State private var interrupted=false
     @State private var buffering=true
     @State private var lastPosition=0.0
@@ -185,7 +187,7 @@ struct PlayerScreen: View {
         _lastPosition=State(initialValue:resume)
         self.tuned=tuned
         self.displayName=title
-        _session = StateObject(wrappedValue:PlaybackSession(url:channel.url,live:channel.category == .live))
+        _session = StateObject(wrappedValue:PlaybackSession(url:channel.url,live:channel.category == .live,directTransport:Self.transport(channel)))
     }
     @State private var locked = false
     @State private var retries = 0
@@ -210,6 +212,19 @@ struct PlayerScreen: View {
         guard let i=stations.firstIndex(where:{$0.id==channel.id}) else { if let first=stations.first {switchTo(first)};return }
         switchTo(stations[(i+delta+stations.count)%stations.count])
     }
+    private static func liveVideo(_ channel:Channel)->Bool {
+        channel.category == .live && !["type","tvg-type"].contains { channel.meta[$0]?.lowercased() == "radio" }
+                                && (channel.group+" "+channel.name).range(of:#"(?i)\bradio\b"#,options:.regularExpression) == nil
+    }
+    private static func transport(_ channel:Channel)->Bool {
+        liveVideo(channel) && ["http","https"].contains(channel.url.scheme?.lowercased() ?? "")
+            && ["ts","mpegts","m2ts"].contains(channel.url.pathExtension.lowercased())
+    }
+    private func startTransport(_ station:Channel) {
+        fallbackAttempted=true
+        decoderStart=Date()
+        session.playTransport(station.url)
+    }
     private func switchTo(_ next:Channel) {
         guard next.id != channel.id else { return }
         health=StreamHealth()
@@ -218,7 +233,8 @@ struct PlayerScreen: View {
         fallbackAttempted=false
         failed=false; ready=false; retries=0; primed=false; interrupted=false
         buffering=true;lastPosition=0;issue=""
-        session.tune(next.url)
+        liveEndError=nil; liveErrorItem=nil
+        if Self.transport(next) {startTransport(next)} else {session.tune(next.url)}
         UISelectionFeedbackGenerator().selectionChanged()
         announce()
     }
@@ -333,6 +349,7 @@ struct PlayerScreen: View {
         PlaybackViewport(expanded:expanded) {
             if let engine=session.decoder {
                 DecoderSurface(engine:engine,gravity:gravity)
+                    .id(channel.category == .live ? ObjectIdentifier(engine) : nil)
                     .overlay {
                         if !locked && (!expanded || showing) { DecoderControls(engine:engine,german:german) }
                     }
@@ -518,13 +535,20 @@ struct PlayerScreen: View {
             session.measure=measure
             session.track(channel.id)
             if channel.category != .live && resume>0 && resume.isFinite { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
-            session.play(); if !stations.isEmpty { announce() } } }
+            if Self.transport(channel) {startTransport(channel)} else {session.play()}
+            if !stations.isEmpty { announce() } } }
         .onDisappear { hideTask?.cancel() }
         // Do not pause on backgrounding: PiP must continue while Telegram is open.
         .onChange(of:scenePhase) { _,_ in session.checkDeadline();session.protectTransition() }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)){session.interruption($0)}
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemFailedToPlayToEndTime)) { note in
-            if let item=note.object as? AVPlayerItem, item === session.player.currentItem { interrupted=true }
+            if let item=note.object as? AVPlayerItem, item === session.player.currentItem {
+                if channel.category == .live {
+                    liveErrorItem=ObjectIdentifier(item)
+                    liveEndError=note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+                }
+                interrupted=true
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime)) { note in
             if let item = note.object as? AVPlayerItem, item === session.player.currentItem {
@@ -569,6 +593,20 @@ struct PlayerScreen: View {
         }
         .task { await monitor() }
     }
+    private static func liveDecoderError(_ error:NSError?,_ event:NSError?,_ log:Int)->Bool {
+        if (400...599).contains(log) {return false}
+        var found = log == -12312
+        for root in [error,event] {
+            var next=root
+            var seen=Set<ObjectIdentifier>()
+            while let e=next,seen.insert(ObjectIdentifier(e)).inserted {
+                if e.domain == NSURLErrorDomain {return false}
+                if [-12312,-11850,-12847,-12938].contains(e.code) {found=true}
+                next=e.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+        }
+        return found
+    }
     private static func liveResume(_ position:Double, _ ranges:[(Double,Double)]) -> Double? {
         guard position.isFinite, position >= 0 else { return nil }
         var target:Double?
@@ -583,6 +621,10 @@ struct PlayerScreen: View {
             var livePosition: Double?
             var correctedWindow = false
             var videoLive = false
+            weak var watchedDecoder:KSMEPlayer?
+            weak var previousFrame:PixelBufferProtocol?
+            var healthySince:Date?
+            var receivedVideo=false
             var starvationStart:TimeInterval?
             var lastStarvation:TimeInterval?
             var noPictureSince:TimeInterval?
@@ -594,13 +636,39 @@ struct PlayerScreen: View {
                 if let engine=session.decoder,!failed {
                     ready=engine.isReadyToPlay
                     buffering=engine.loadState != .playable
-                    if channel.category == .live && videoLive {
-                        if session.transition || (engine.playbackState == .paused && session.hasDecodedFrame) {decoderStart=Date()}
-                        if session.hasDecodedFrame && session.running {
-                            if !liveListReady {liveListReady=true}
+                    if Self.liveVideo(channel) {
+                        if watchedDecoder !== engine {
+                            watchedDecoder=engine; previousFrame=nil; receivedVideo=false; healthySince=nil
                             decoderStart=Date()
                         }
-                        if engine.playbackState == .finished || session.decoderFailure != nil || Date().timeIntervalSince(decoderStart)>16 {
+                        let suspended=session.transition || engine.playbackState == .paused
+                        if suspended || scenePhase != .active { decoderStart=Date(); healthySince=nil }
+                        if let frame=engine.videoOutput?.pixelBuffer, frame !== previousFrame && session.running {
+                            previousFrame=frame; receivedVideo=true
+                            if !liveListReady {liveListReady=true}
+                            decoderStart=Date()
+                            if healthySince == nil {healthySince=decoderStart}
+                            if let healthySince, decoderStart.timeIntervalSince(healthySince)>=60 {retries=0}
+                        } else if !session.running {healthySince=nil}
+                        if !suspended && (engine.playbackState == .finished || session.decoderFailure != nil || Date().timeIntervalSince(decoderStart)>16) {
+                            if !receivedVideo && Self.transport(channel) && retries==0 {
+                                // A .ts suffix is not authoritative. Allow AVFoundation one try.
+                                retries=1; interrupted=false; health=StreamHealth()
+                                session.retry()
+                                continue
+                            }
+                            if receivedVideo && retries<2 && !session.expired {
+                                let delay=StreamHealth.delays[retries]
+                                retries+=1;buffering=true
+                                do {try await Task.sleep(nanoseconds:delay*1_000_000_000)} catch {break}
+                                guard session.decoder === engine,!session.expired,!session.transition,
+                                      engine.playbackState != .paused else {continue}
+                                if session.running,let frame=engine.videoOutput?.pixelBuffer,frame !== previousFrame {
+                                    retries-=1;decoderStart=Date();continue
+                                }
+                                session.decode(from:0)
+                                continue
+                            }
                             failed=true;buffering=false
                             issue=tr("Live TV: no playable video received.","Live TV: Kein abspielbares Videobild empfangen.")
                             session.stopFailedPPV(engine)
@@ -653,19 +721,18 @@ struct PlayerScreen: View {
                         if observedLiveItem !== item {
                             observedLiveItem = item
                             noPictureSince=nil; triedVideoTrack=false; displayed=false; liveStart=nil
-                            videoLive = !["type","tvg-type"].contains { channel.meta[$0]?.lowercased() == "radio" }
-                                && (channel.group+" "+channel.name).range(of:#"(?i)\bradio\b"#,options:.regularExpression) == nil
+                            videoLive = Self.liveVideo(channel)
                             starvationStart=nil; lastStarvation=nil
                             livePosition = nil
                             correctedWindow = false
                             health = StreamHealth()
                         }
-                        if videoLive && !displayed && !fallbackAttempted && scenePhase == .active &&
+                        if videoLive && !displayed && scenePhase == .active &&
                            (waiting || item.status == .unknown) {
                             let now=ProcessInfo.processInfo.systemUptime
                             if liveStart == nil {liveStart=now}
                         } else {liveStart=nil}
-                        if videoLive && !fallbackAttempted && !displayed {
+                        if videoLive && !displayed {
                             let now=ProcessInfo.processInfo.systemUptime
                             if scenePhase != .active || !session.running || item.status != .readyToPlay {
                                 noPictureSince=nil
@@ -677,6 +744,9 @@ struct PlayerScreen: View {
                                     track.isEnabled=true
                                     triedVideoTrack=true
                                     noPictureSince=now
+                                } else if fallbackAttempted {
+                                    failed=true;buffering=false;player.pause()
+                                    issue=tr("Live TV: no playable video received.","Live TV: Kein abspielbares Videobild empfangen.")
                                 } else {
                                     fallbackAttempted=true; decoderStart=Date()
                                     ready=false;buffering=true;interrupted=false
@@ -689,13 +759,13 @@ struct PlayerScreen: View {
                         let advanced = position.isFinite && livePosition.map { position > $0 } == true
                         if advanced {
                             if waiting { health = StreamHealth() }
-                            if session.running && item.status == .readyToPlay { interrupted = false }
+                            if session.running && item.status == .readyToPlay && liveErrorItem != ObjectIdentifier(item) { interrupted = false }
                             correctedWindow = false
                         }
                         // Count separate, sustained buffer underruns only after frames were visible.
                         // A single long wait, pause or transition must not count as repeated starvation.
                         if videoLive && displayed && !fallbackAttempted && scenePhase == .active &&
-                           waiting && !advanced && item.isPlaybackBufferEmpty && item.status == .readyToPlay {
+                           waiting && !advanced && (item.isPlaybackBufferEmpty || player.reasonForWaitingToPlay == .toMinimizeStalls) && item.status == .readyToPlay {
                             let now=ProcessInfo.processInfo.systemUptime
                             if starvationStart == nil {starvationStart=now}
                             if let start=starvationStart,now-start>=1 {
@@ -747,7 +817,7 @@ struct PlayerScreen: View {
                         let http=item.errorLog()?.events.last?.errorStatusCode ?? 0
                         let unsupported=[-11828,-11829,-11833,-11838].contains(failure?.code ?? 0) || nested == -12938 || failure?.code == -12938
                         if liveChannel && videoLive && !fallbackAttempted && !(400...599).contains(http) &&
-                           (unsupported || stalled || failure?.code == -11850 || nested == -12847 || failure?.code == -12847) {
+                           (unsupported || stalled || Self.liveDecoderError(failure,liveErrorItem == ObjectIdentifier(item) ? liveEndError:nil,http)) {
                             fallbackAttempted=true; decoderStart=Date()
                             ready=false;buffering=true;interrupted=false
                             session.decode(from:0)
@@ -804,7 +874,7 @@ struct PlayerScreen: View {
                             do { try await Task.sleep(nanoseconds:delay*1_000_000_000) } catch { break }
                             if !session.expired && player.currentItem === item {
                                 // A short recovery or PiP handoff can finish during backoff.
-                                if channel.category == .live && item.status == .readyToPlay &&
+                                if channel.category == .live && liveErrorItem != ObjectIdentifier(item) && item.status == .readyToPlay &&
                                     beforeRetry.isFinite && session.position > beforeRetry {
                                     interrupted=false
                                     retries=max(0,retries-1)

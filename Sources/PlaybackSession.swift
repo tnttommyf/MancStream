@@ -106,7 +106,8 @@ struct StreamHealth {
         // refresh. KSPlayer still schedules presentation against audio PTS.
         KSOptions.preferredFrame = false
         let options=KSOptions()
-        options.hardwareDecode = !live // Only PPV reaches this fallback for live streams.
+        // Let FFmpeg negotiate VideoToolbox for live video as well as software formats.
+        options.hardwareDecode = true
         options.userAgent="MancStream/2.2.2"
         options.preferredForwardBufferDuration=1.5
         options.maxBufferDuration=16
@@ -148,10 +149,10 @@ struct StreamHealth {
     @Published private(set) var expired = false
     @Published private(set) var audioWarning = false
 
-    init(url: URL,live:Bool=false) {
+    init(url: URL,live:Bool=false,directTransport:Bool=false) {
         self.live=live
         self.url = url
-        self.player = AVPlayer(url:url)
+        self.player = live && directTransport ? AVPlayer() : AVPlayer(url:url)
         // Keep live audio eligible for background playback even without PiP.
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.automaticallyWaitsToMinimizeStalling=true
@@ -172,6 +173,13 @@ struct StreamHealth {
         SleepClock.shared.active=self
         expired = false
         player.play()
+    }
+    func playTransport(_ next:URL) {
+        guard live else {return}
+        url=next
+        SleepClock.shared.active=self
+        expired=false
+        decode(from:0)
     }
     func tune(_ next:URL) {
         url=next
