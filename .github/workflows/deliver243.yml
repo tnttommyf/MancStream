@@ -1,0 +1,169 @@
+name: Live playback tests
+on:
+  push:
+    branches: [delivery/list250]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  device:
+
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [rolling.m3u8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: media249
+          run-id: 51667659706
+          github-token: ${{ github.token }}
+          path: Tests/Media/
+      - shell: python
+        run: |
+          p="Tests/samples.py"
+          data=open(p).read().replace("        path=files.get","        if self.path=='/channel':self.path='/rolling.m3u8'\n        if self.path=='/transport.ts':\n            self.send_response(200)\n            self.send_header('Content-Type','video/mp2t')\n            self.end_headers()\n            if self.command=='HEAD':return\n            start=time.monotonic()\n            with files['rolling.ts'].open('rb') as f:\n                for line in files['rolling.m3u8'].read_text().splitlines():\n                    if line.startswith('#EXTINF:'):dt=float(line[8:].strip(','))\n                    if line.startswith('#EXT-X-BYTERANGE:'):\n                        size=int(line.split(':')[1].split('@')[0])\n                        for k in range(10):\n                            self.wfile.write(f.read(size*(k+1)//10-size*k//10))\n                            start+=dt/10\n                            time.sleep(max(0,start-time.monotonic()))\n            return\n"+"        path=files.get")
+          open(p,"w").write(data)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Enable emulator with the release network policy
+        run: |
+          cat >android/src/androidTest/java/com/mancstream/iptv/Auto243Test.java <<'END'
+          package com.mancstream.iptv;
+
+          import androidx.test.core.app.ActivityScenario;
+          import androidx.media3.common.Player;
+          import androidx.media3.exoplayer.ExoPlayer;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+          import org.json.JSONObject;
+          import org.junit.Test;
+          import static org.junit.Assert.*;
+
+          public class Auto243Test {
+              private static void waitFor(java.util.function.BooleanSupplier check) throws Exception {
+                  android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                  java.util.concurrent.atomic.AtomicBoolean ok=new java.util.concurrent.atomic.AtomicBoolean();
+                  for(int i=0;i<200;i++){
+                      inst.runOnMainSync(()->ok.set(check.getAsBoolean()));
+                      if(ok.get())return;
+                      Thread.sleep(100);
+                  }
+                  fail("Video state did not settle");
+              }
+              @Test public void automaticPipAndWake() throws Exception {
+                  try(ActivityScenario<MainActivity> app=ActivityScenario.launch(MainActivity.class)){
+                      android.app.Instrumentation inst=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+                      MainActivity[] ref=new MainActivity[1];
+                      app.onActivity(a->ref[0]=a);
+                      MainActivity a=ref[0];
+                      Thread.sleep(5000);
+                      app.onActivity(v->{try{v.selected="local";v.sources.put("local",new JSONObject().put("name","Fixture").put("kind","provider").put("allowHTTP",true));}catch(Exception e){throw new AssertionError(e);}});
+                      { int i=3;
+                          final int n=i;
+                          app.onActivity(v->{try{
+                              String id="sample"+n;
+                              JSONObject row=new JSONObject().put("id",id).put("name","Fixture").put("group","DE Live HD").put("kind",n==3?"live":"series").put("meta",new JSONObject());
+                              for(int k=0;k<200;k++){JSONObject extra=new JSONObject(row.toString()).put("id","station"+k);v.items.put(extra);v.byId.put("station"+k,extra);}v.items.put(row);v.byId.put(id,row);
+                              v.streams.put(id,"http://127.0.0.1:8080/"+"${{ matrix.path }}");
+                              JSONObject sport=new JSONObject(row.toString()).put("id","sport").put("group","Sky Sport");
+                              v.items.put(sport);v.byId.put("sport",sport);
+                              v.play(id,0,false,new JSONObject().put("favourites",new org.json.JSONArray().put("sport").put(id)));
+                              for(String field:new String[]{"stations","displayed"}){
+                                  java.lang.reflect.Field f=MainActivity.class.getDeclaredField(field);f.setAccessible(true);
+                                  java.util.List<?> rows=(java.util.List<?>)f.get(v);
+                                  assertEquals(201,rows.size());assertFalse(rows.contains(sport));assertSame(row,rows.get(200));
+                              }
+                              android.util.Log.i("M248","category verified 201 entries including favourite");
+                          
+                          }catch(Exception e){throw new AssertionError(e);}});
+                          for(String path:new String[]{"transport.ts","channel","rolling.m3u8","not-present.ts"}){
+                              waitFor(()->a.player!=null&&a.player.isPlaying()&&a.player.getVideoDecoderCounters()!=null&&a.player.getVideoDecoderCounters().renderedOutputBufferCount>10);
+                              Thread.sleep(4000);
+                              app.onActivity(v->{try{
+                                  int k=path.equals("transport.ts")?0:path.equals("channel")?1:path.equals("rolling.m3u8")?2:3;
+                                  v.streams.put("station"+k,"http://127.0.0.1:8080/"+path);
+                                  java.lang.reflect.Method tune=MainActivity.class.getDeclaredMethod("tune",int.class);
+                                  tune.setAccessible(true);
+                                  java.lang.reflect.Method step=MainActivity.class.getDeclaredMethod("stepStation",int.class);
+                                  step.setAccessible(true);
+                                  if(k==0||k==1)step.invoke(v,1);else tune.invoke(v,k);
+                                  java.lang.reflect.Field cur=MainActivity.class.getDeclaredField("current");cur.setAccessible(true);
+                                  assertEquals("station"+k,cur.get(v));
+                                  android.util.Log.i("M248","switch to "+path);
+                              }catch(Exception e){throw new AssertionError(e);}});
+                          }
+                          Thread.sleep(12000);
+                          app.onActivity(v->{assertFalse(v.player.isPlaying());assertFalse(v.isFinishing());v.stopVideo(false);});
+                      }
+                  }
+              }
+          }
+          END
+          sudo chmod 666 /dev/kvm
+          sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }; mavenCentral()|g' android/settings.gradle
+          gradle -p android assembleDebug assembleDebugAndroidTest
+          gradle -p android --stop
+          sed '/^timeout/,$d' Scripts/android-playback-test.sh > /tmp/verify.sh
+          cat >> /tmp/verify.sh <<'END'
+          adb install -r $(find android/build/outputs/apk/debug -name '*.apk'|head -1)
+          adb install -r $(find android/build/outputs/apk/androidTest/debug -name '*.apk'|head -1)
+          adb shell wm size 720x1480
+          adb shell wm density 300
+          timeout 2300 adb shell am instrument -w -e class com.mancstream.iptv.Auto243Test com.mancstream.iptv.test/androidx.test.runner.AndroidJUnitRunner |tee /tmp/tests239
+          adb logcat -d -s M248:I
+          grep -F 'OK (1 test)' /tmp/tests239
+          END
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature -Vulkan
+          ram-size: 2304M
+          disk-size: 3072M
+          disable-animations: true
+          emulator-boot-timeout: 300
+          script: bash /tmp/verify.sh
+      - if: failure()
+        run: cat android/build/outputs/androidTest-results/connected/debug/*/TEST-*.xml | head -70
+
+
+
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo 'import Foundation
+          struct Channel {let id:String;let name:String;let group:String}
+          struct Check {
+          let stations:[Channel]
+          var channel:Channel
+          var group:String?
+          var query=""
+          mutating func switchTo(_ next:Channel){group=next.group;channel=next}' >/tmp/check.swift
+          sed -n '/private static func stationKey/,/^    }/p; /private var visible:/,/^    }/p; /private func step(_ delta:/,/^    }/p' Sources/PlayerScreen.swift|sed 's/private func step/mutating func step/;s/private var visible/var visible/' >>/tmp/check.swift
+          cat >>/tmp/check.swift <<'END'
+          }
+          let names=["DE Doku Sender","Sky Sport","PPV",""]
+          let all=names.flatMap {g in (1...3).map{n in Channel(id:g+String(n),name:"Test",group:g)}}
+          for g in names {
+              let rows=all.filter{$0.group==g}
+              var c=Check(stations:all,channel:rows[1],group:g)
+              precondition(c.visible.count==3)
+              c.step(1);precondition(c.channel.id==rows[2].id)
+              c.step(1);precondition(c.channel.id==rows[0].id)
+              c.step(-1);precondition(c.channel.id==rows[2].id)
+          }
+          END
+          swift /tmp/check.swift
+          ! grep -q 'onlyStars' Sources/PlayerScreen.swift
