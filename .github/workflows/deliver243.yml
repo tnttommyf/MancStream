@@ -1,0 +1,147 @@
+name: Live playback tests
+on:
+  push:
+    branches: [delivery/dropB250]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [transport.ts]
+        size: [list]
+        revision: [corrected]
+    runs-on: macos-15
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: media249
+          run-id: 51667659706
+          github-token: ${{ github.token }}
+          path: Tests/Media/
+      - shell: python
+        run: |
+          p="Tests/samples.py"
+          data=open(p).read().replace("        path=files.get","        if self.path=='/channel':self.path='/rolling.m3u8'\n        if self.path=='/transport.ts':\n            self.send_response(200)\n            self.send_header('Content-Type','video/mp2t')\n            self.end_headers()\n            if self.command=='HEAD':return\n            req=getattr(self.server,'reqnum',0)+1;self.server.reqnum=req;start=time.monotonic();initial=start;tick=0\n            with files['rolling.ts'].open('rb') as f:\n                for line in files['rolling.m3u8'].read_text().splitlines():\n                    if line.startswith('#EXTINF:'):dt=float(line[8:].strip(','))\n                    if line.startswith('#EXT-X-BYTERANGE:'):\n                        size=int(line.split(':')[1].split('@')[0])\n                        if req==1 and tick>=70:return\n                        for k in range(10):\n                            self.wfile.write(f.read(size*(k+1)//10-size*k//10))\n                            start+=dt/10\n                            tick+=1;time.sleep(max(0,start-time.monotonic()+([0,0.2,0.85,0][(tick//35)%4]))) if tick%35==0 else None\n            return\n"+"        path=files.get")
+          open(p,"w").write(data)
+          data=open(p).read().replace("        path=files.get","        if self.path=='/sports.m3u8' or self.path.startswith('/part-'):\n            begin=vars(self.server).setdefault('livebase',time.monotonic())\n            elapsed=time.monotonic()-begin\n            seq=int(elapsed/6.006)\n            if self.path=='/sports.m3u8':\n                body=('#EXTM3U\\n#EXT-X-VERSION:3\\n#EXT-X-TARGETDURATION:6\\n#EXT-X-MEDIA-SEQUENCE:'+str(seq)+'\\n'+''.join('#EXTINF:6.006,\\npart-%d.ts\\n'%n for n in range(seq,seq+5))).encode()\n                kind='application/vnd.apple.mpegurl'\n            else:\n                n=int(self.path[6:-3])\n                ranges=[line.split(':')[1].split('@') for line in files['rolling.m3u8'].read_text().splitlines() if line.startswith('#EXT-X-BYTERANGE:')][3*n:3*n+3]\n                if not ranges:return self.send_error(404)\n                with files['rolling.ts'].open('rb') as f:\n                    f.seek(int(ranges[0][1]))\n                    body=f.read(sum(int(x) for x,_ in ranges))\n                kind='video/mp2t'\n            self.send_response(200)\n            self.send_header('Content-Type',kind)\n            self.send_header('Cache-Control','no-store')\n            self.send_header('Content-Length',str(len(body)))\n            self.end_headers()\n            if self.command=='GET':\n                lag=(time.monotonic()-begin)%7\n                if elapsed>15 and lag<2:time.sleep(2-lag)\n                self.wfile.write(body)\n            return\n"+"        path=files.get")
+          open(p,"w").write(data)
+      - run: |
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o /tmp/xcodegen.zip
+          echo "a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  /tmp/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q /tmp/xcodegen.zip -d /tmp/xgen
+          dirname "$(find /tmp/xgen -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
+      - name: Exercise internal decoder against range server
+        run: |
+          # Match the simulator to the selected SDK. iOS 18.5 simulator lacks the Swift WebKit overlay.
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
+          export SDK=$(xcrun --sdk iphonesimulator --show-sdk-version | tr . -)
+          duration=60
+
+          cat >Tests/DecoderTests.swift <<'END'
+          import SwiftUI
+          import AVFoundation
+          import XCTest
+          @testable import MediaHost
+          final class DecoderTests:XCTestCase {
+              @MainActor func testMissingPPV() async throws {
+                  let window=try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap{($0 as? UIWindowScene)?.windows.first}.first)
+                  let channel=Channel(name:"PPV 01",group:"DE PPV",url:URL(string:"http://127.0.0.1:8080/not-present.ts")!,logo:nil)
+                  let host=UIHostingController(rootView:PlayerScreen(channel:channel,stations:[channel]))
+                  window.rootViewController=host
+                  window.makeKeyAndVisible()
+                  try await Task.sleep(nanoseconds:12_000_000_000)
+                  XCTAssertTrue(window.rootViewController === host)
+                  let session=try XCTUnwrap(SleepClock.shared.active)
+                  XCTAssertFalse(session.running)
+                  session.close()
+                  window.rootViewController=UIViewController()
+              }
+              @MainActor func testVisible() async throws {
+                  let url=URL(string:"http://127.0.0.1:8080/${{ matrix.path }}")!
+                  let now=Int(Date().timeIntervalSince1970)
+                  var guide=[LiveProgramme]()
+                  for n in 0..<100 {
+                      let start=now+n*60-25
+                      let row:Xtream.Row=["title":"Live programme","start_timestamp":String(start),"stop_timestamp":String(start+60)]
+                      if let p=LiveProgramme(row){guide.append(p)}
+                  }
+                  var stations=[Channel]()
+                  for n in 0..<49 {
+                      let target=n==0 ? url:URL(string:"http://127.0.0.1:8080/live-\(n).m3u8")!
+                      stations.append(Channel(name:"Station \(n)",group:"DE Live HD",url:target,logo:URL(string:"http://127.0.0.1:8080/poster.png")))
+                  }
+                  let window=try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap{($0 as? UIWindowScene)?.windows.first}.first)
+                  var loads=0
+                  let screen=PlayerScreen(channel:stations[0],stations:stations,initialFull:"${{ matrix.size }}"=="full",guide:{_ in loads+=1;return guide},report:{_,_,_,_ in})
+                  let host=UIHostingController(rootView:screen)
+                  window.rootViewController=host
+                  window.makeKeyAndVisible()
+                  let start=ProcessInfo.processInfo.systemUptime
+                  try await Task.sleep(nanoseconds:500_000_000)
+                  let s=try XCTUnwrap(SleepClock.shared.active)
+                  defer {s.close()}
+                  var item:AVPlayerItem?
+                  let output=AVPlayerItemVideoOutput(pixelBufferAttributes:nil)
+                  var first=0.0,last=start,gap=0.0,wait=0.0,prev=start,delta=0.0
+                  var frames=0,gaps=0,opens=0,transitions=0;var wasWaiting=false;var low=Double.infinity;var high=0.0;var decoderID:ObjectIdentifier?
+                  var diffs=[Double](); var replacements=0;var pixel:AnyObject?
+                  while true {
+                      try await Task.sleep(nanoseconds:250_000_000)
+                      let now=ProcessInfo.processInfo.systemUptime
+                      var frame=false
+                      if let d=s.decoder {
+                          if decoderID != ObjectIdentifier(d) {decoderID=ObjectIdentifier(d);opens+=1}
+                          if let diff=d.dynamicInfo?.audioVideoSyncDiff,diff.isFinite,s.running {diffs.append(abs(diff))};let reserve=d.playableTime-d.currentPlaybackTime
+                          if first>0 && reserve.isFinite {low=min(low,reserve);high=max(high,reserve)}
+                          if let p=d.videoOutput?.pixelBuffer as AnyObject?, pixel !== p {pixel=p;frame=true}
+                      }else if let i=s.player.currentItem {
+                          if item !== i {if let old=item {old.remove(output);replacements+=1};item=i;i.add(output)}
+                          let t=i.currentTime()
+                          var pts=CMTime.invalid
+                          if output.hasNewPixelBuffer(forItemTime:t),output.copyPixelBuffer(forItemTime:t,itemTimeForDisplay:&pts) != nil {frame=true;let diff=abs(t.seconds-pts.seconds);if diff.isFinite {diffs.append(diff);delta=max(delta,diff)}}
+                      }
+                      if first==0 && frame {first=now;last=now}
+                      if first>0 {
+                          gap=max(gap,now-last)
+                          if frame {frames+=1;if now-last>=1 {gaps+=1};last=now}
+                          if !s.running && now>first {wait+=now-prev;if !wasWaiting {transitions+=1}}
+                          wasWaiting = !s.running
+                          if now-first>=75 {break}
+                      }else if now-start>45 {break}
+                      prev=now
+                  }
+                  diffs.sort()
+                  if !diffs.isEmpty {print("SYNC_METRIC samples/median/p95/max",diffs.count,diffs[diffs.count/2],diffs[diffs.count*95/100],diffs.last!, "replaced",replacements)}
+                  print("SYNC_METRIC ${{ matrix.path }} decoderStarts",opens,"pauses",transitions,"reserve",low,high,"startup",first-start,"seconds",prev-first,"gap",gap,"gaps",gaps,"wait",wait,"samples",frames,"maxPTS",delta,"KS",s.decoder != nil,"error",item?.error as Any,s.decoderFailure as Any)
+                  XCTAssertGreaterThan(first,0)
+                  XCTAssertTrue(s.running);XCTAssertGreaterThanOrEqual(opens,2);XCTAssertLessThanOrEqual(opens,3);XCTAssertLessThan(prev-last,1)
+              }
+          }
+          END
+          sed -i '' "s/TEST_LENGTH/$duration/" Tests/DecoderTests.swift
+          sed -i '' 's|      - Tests/Host.swift|      - Tests/Host.swift\
+                - Sources/LiveRows.swift\
+                - Sources/LiveControls.swift\
+                - Sources/TrackPicker.swift\
+                - Sources/PlayerScreen.swift|' Tests/simulator.yml
+          cat Tests/simulator.yml >>project.yml
+          xcodegen generate
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys,os; rows=json.load(sys.stdin)["devices"]; print(next(d["udid"] for k in sorted(rows,key=lambda k:k.endswith("iOS-"+os.environ["SDK"]),reverse=True) if "iOS-26" in k for d in rows[k] if d["name"].startswith("iPhone")))')
+          sed -i '' 's/def log_message(self,\*args):pass/def log_message(self,*args):print(time.monotonic(),self.path,args,flush=True)/' Tests/samples.py
+          python3 Tests/samples.py >/tmp/requests243 2>&1 &
+          trap 'kill $!;head -18 /tmp/requests243;tail -6 /tmp/requests243' EXIT
+          set -o pipefail
+          xcodebuild -project MancStream.xcodeproj -scheme DecoderCheck -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test | tee /tmp/playback.log
+          grep 'SYNC_METRIC' /tmp/playback.log | while read -r line; do echo "::notice::$line"; done
+
+
+
