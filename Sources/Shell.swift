@@ -38,6 +38,11 @@ struct Shell: View {
     @State private var german = false
     @State private var classic = false
     @State private var web = WKWebView(frame:.zero)
+    private func stationsForPresentation(_ item:Channel)->[Channel] {
+        guard item.category == .live,store.channel(item.id)?.category == .live else {return []}
+        if playerStations.contains(where:{$0.id == item.id}) {return playerStations}
+        return store.channels.filter {$0.category == .live}
+    }
     var body: some View {
         VStack(spacing:0) {
         if !previews.isEmpty {
@@ -174,7 +179,7 @@ struct Shell: View {
                 web.callAsyncJavaScript("window.nextEpisode(id)",arguments:["id":id],in:nil,in:.page,completionHandler:nil)
             }
         }) { item in
-            PlayerScreen(channel:item,stations:playerStations,resolve:{ channel in
+            PlayerScreen(channel:item,stations:stationsForPresentation(item),resolve:{ channel in
                 guard let source=store.selected,source.kind == .provider else {return nil}
                 let client=try? Xtream(source)
                 if let parentID=channel.meta["parentID"] {

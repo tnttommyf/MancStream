@@ -96,8 +96,7 @@ struct PlayerScreen: View {
     @State private var favourites:[String]
     let measure:(String,Double)->Void
     @State private var query=""
-    @State private var group=""
-    @State private var onlyStars=false
+    @State private var group:String?
     @State private var expanded=false
     @State private var showing=true
     @State private var drawer=false
@@ -121,10 +120,8 @@ struct PlayerScreen: View {
     private var visible:[Channel] {
         let term=Self.stationKey(query)
         if !term.isEmpty {return stations.filter {Self.stationKey($0.name).contains(term)}}
-        if !onlyStars && group.isEmpty { return stations }
-        let rank=Dictionary(uniqueKeysWithValues:favourites.enumerated().map{($1,$0)})
-        let rows=stations.filter { onlyStars ? rank[$0.id] != nil : group.isEmpty || $0.group==group }
-        return onlyStars ? rows.sorted{rank[$0.id]! < rank[$1.id]!} : rows
+        guard let group else {return stations}
+        return stations.filter {$0.group == group}
     }
     @State private var liveListReady=false
     @State private var programme=""
@@ -183,11 +180,10 @@ struct PlayerScreen: View {
         _favourites=State(initialValue:favourites)
         self.measure=measure
         _group=State(initialValue:channel.group)
-        _onlyStars=State(initialValue:favourites.contains(channel.id))
         _lastPosition=State(initialValue:resume)
         self.tuned=tuned
         self.displayName=title
-        _session = StateObject(wrappedValue:PlaybackSession(url:channel.url,live:channel.category == .live,directTransport:Self.transport(channel)))
+        _session = StateObject(wrappedValue:PlaybackSession(url:channel.url,live:channel.category == .live,directTransport:!stations.isEmpty && Self.transport(channel)))
     }
     @State private var locked = false
     @State private var retries = 0
@@ -208,7 +204,7 @@ struct PlayerScreen: View {
         return LiveActions(stations:visible,current:channel,programme:programme,showNotice:notice,german:german,step:step,choose:switchTo)
     }
     private func step(_ delta:Int) {
-        let stations=visible
+        let stations=self.stations.filter {$0.group == channel.group}
         guard let i=stations.firstIndex(where:{$0.id==channel.id}) else { if let first=stations.first {switchTo(first)};return }
         switchTo(stations[(i+delta+stations.count)%stations.count])
     }
@@ -226,6 +222,7 @@ struct PlayerScreen: View {
         session.playTransport(station.url)
     }
     private func switchTo(_ next:Channel) {
+        group=next.group
         guard next.id != channel.id else { return }
         health=StreamHealth()
         session.track(next.id)
@@ -503,9 +500,9 @@ struct PlayerScreen: View {
                 HStack {
                     TextField(tr("Search","Suche"),text:$query).textFieldStyle(.roundedBorder)
                     Menu {
-                        Button(tr("All","Alle")){ group="";onlyStars=false }
+                        Button(tr("All","Alle")){ group=nil }
                         ForEach(Array(Set(stations.map{$0.group})).sorted(),id:\.self){name in
-                            Button(name){group=name;onlyStars=false}
+                            Button(name){group=name}
                         }
                     } label:{Image(systemName:"line.3.horizontal.decrease.circle")}
 
@@ -535,7 +532,7 @@ struct PlayerScreen: View {
             session.measure=measure
             session.track(channel.id)
             if channel.category != .live && resume>0 && resume.isFinite { session.player.seek(to:CMTime(seconds:resume,preferredTimescale:600)) }
-            if Self.transport(channel) {startTransport(channel)} else {session.play()}
+            if !stations.isEmpty && Self.transport(channel) {startTransport(channel)} else {session.play()}
             if !stations.isEmpty { announce() } } }
         .onDisappear { hideTask?.cancel() }
         // Do not pause on backgrounding: PiP must continue while Telegram is open.

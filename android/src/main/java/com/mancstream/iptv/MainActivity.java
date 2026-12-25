@@ -1568,12 +1568,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             for(JSONObject row:byId.values())if("live".equals(row.optString("kind")))names.add(row.optString("group"));
             ArrayList<String> options=new ArrayList<>(names);options.add(0,null);
             for(String name:options)popup.add(name==null?(de?"Alle":"All"):name,()->{
-                stations.clear();
+                if(!stationKey(search.getText().toString()).isEmpty()){filter.run();return;}
+                displayed.clear();
                 for(int i=0;i<items.length();i++){
                     JSONObject row=items.optJSONObject(i);
-                    if("live".equals(row.optString("kind"))&&(name==null||name.equals(row.optString("group"))))stations.add(row);
+                    if("live".equals(row.optString("kind"))&&(name==null||name.equals(row.optString("group"))))displayed.add(row);
                 }
-                stationIndex=stations.indexOf(byId.get(current));filter.run();
+                ((BaseAdapter)stationPanel.getAdapter()).notifyDataSetChanged();
             });
             popup.show();
         });
@@ -1595,6 +1596,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             String id=hit.optString("id");
             if(!stations.contains(hit)&&!locked&&player!=null&&streams.containsKey(id)&&byId.containsKey(id))
                 prepareStations(id);
+            filter.run();
             tune(stations.indexOf(hit));
             stationPanel.invalidateViews();
         });
@@ -1718,17 +1720,6 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         stableSince=0;attempts=0;alternateTried=false;bufferingAt=0;
         prepareStations(id);
         JSONArray stars=opts.optJSONArray("favourites");
-        if(stars!=null&&!stations.isEmpty()){
-            ArrayList<JSONObject> ordered=new ArrayList<>();
-            int found=-1;
-            for(int i=0;i<stars.length();i++){
-                JSONObject row=byId.get(stars.optString(i));
-                if(row==null)continue;
-                if(id.equals(row.optString("id")))found=ordered.size();
-                ordered.add(row);
-            }
-            if(found>=0){stations.clear();stations.addAll(ordered);stationIndex=found;}
-        }
         mini=false;
         // Playback starts in the visible Activity. AudioService promotes itself in onStartCommand.
         // Avoid a foreground-start deadline racing decoder setup or a rapid stop.
