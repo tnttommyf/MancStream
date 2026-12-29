@@ -547,6 +547,12 @@ struct PlayerScreen: View {
         .onDisappear { hideTask?.cancel() }
         // Do not pause on backgrounding: PiP must continue while Telegram is open.
         .onChange(of:scenePhase) { _,_ in session.checkDeadline();session.protectTransition() }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in
+            session.shareVideoAudio(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
+            session.shareVideoAudio(false)
+        }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)){session.interruption($0)}
         .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemFailedToPlayToEndTime)) { note in
             if let item=note.object as? AVPlayerItem, item === session.player.currentItem {

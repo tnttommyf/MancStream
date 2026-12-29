@@ -116,6 +116,8 @@ struct StreamHealth {
         options.formatContextOptions["rw_timeout"]=10000000
         options.formatContextOptions["reconnect"]=0
         let engine=KSMEPlayer(url:url,options:options)
+        // KSPlayer configures the shared session during initialization.
+        if sharingAudio {activate()}
         decoderFailure=nil
         decoder=engine
         engine.delegate=self
@@ -158,9 +160,21 @@ struct StreamHealth {
         player.automaticallyWaitsToMinimizeStalling=true
         player.currentItem?.preferredForwardBufferDuration=live ? 0:2
     }
+    // Give other apps access to audio during the handoff without issuing play/pause.
+    private var sharingAudio=false
+    func shareVideoAudio(_ enabled:Bool) {
+        guard sharingAudio != enabled, !expired, decoder != nil || player.currentItem != nil else {return}
+        let audio=AVAudioSession.sharedInstance()
+        guard audio.category == .playback else {return}
+        do {
+            try audio.setCategory(.playback,mode:.moviePlayback,
+                                  options:enabled ? [.mixWithOthers] : [])
+            sharingAudio=enabled
+        } catch {Self.log.error("Video audio handoff unavailable")}
+    }
     private func activate() {
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback,mode:.moviePlayback)
+            try AVAudioSession.sharedInstance().setCategory(.playback,mode:.moviePlayback,options:sharingAudio ? [.mixWithOthers] : [])
             try AVAudioSession.sharedInstance().setActive(true)
             audioWarning = false
         } catch { audioWarning = true }

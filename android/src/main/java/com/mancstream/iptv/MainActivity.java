@@ -96,7 +96,18 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         js("window.sleepChange("+value+")");
         checkClock();
     }
-    @Override protected void onResume(){super.onResume();checkClock();refreshVideoPolicy();}
+    private boolean sharingVideoAudio;
+    private void shareVideoAudio(boolean enabled){
+        if(player==null || sharingVideoAudio==enabled)return;
+        sharingVideoAudio=enabled;
+        // A competing app's focus request must not pause the floating video.
+        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,!enabled);
+    }
+    @Override protected void onResume(){
+        super.onResume();checkClock();
+        if(!isInPictureInPictureMode())shareVideoAudio(false);
+        refreshVideoPolicy();
+    }
     void measure(boolean running){
         long now=android.os.SystemClock.elapsedRealtime();
         if(startedAt>0&&now>startedAt)js("window.listened("+JSONObject.quote(current)+","+(now-startedAt)/1000.0+","+System.currentTimeMillis()+")");
@@ -1277,6 +1288,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     @Override public void onPictureInPictureModeChanged(boolean pip,android.content.res.Configuration config){
         super.onPictureInPictureModeChanged(pip,config);
+        shareVideoAudio(pip);
         layoutPlayer();
     }
     private final android.util.LruCache<String,android.graphics.Bitmap> logos=new android.util.LruCache<>(64);
@@ -1735,7 +1747,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             Toast.makeText(this,de?"Player konnte nicht starten":"Player could not start",Toast.LENGTH_LONG).show();
             js("window.playbackClosed()");return;
         }
-        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true);
+        sharingVideoAudio=isInPictureInPictureMode();
+        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,!sharingVideoAudio);
         view.setUseController(false);view.setPlayer(player);
         gestures(view);
         surface=view;full=carryFull==null?stations.isEmpty():carryFull;carryFull=null;
@@ -1858,6 +1871,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     @Override protected void onUserLeaveHint(){
         super.onUserLeaveHint();
+        if(automaticPip || (running() && pipAllowed()))shareVideoAudio(true);
         if(!automaticPip && !isInPictureInPictureMode() && running() && pipAllowed())pip();
     }
     @Override public void onBackPressed(){if(player!=null&&full){full=false;layoutPlayer();return;}if(player!=null)stopVideo(false);else js("window.backPage()");}
